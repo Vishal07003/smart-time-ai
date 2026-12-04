@@ -1,0 +1,107 @@
+{% extends 'staff/base.html' %}
+
+{% block header_title %}Timetable Rescheduling{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Select Published Timetable Slot to Reschedule</h3>
+        <form method="get" class="flex flex-wrap items-center gap-3">
+            <select name="slot" class="px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white min-w-[340px]">
+                <option value="">-- Select a Published Slot --</option>
+                {% for sl in published_slots %}
+                <option value="{{ sl.id }}" {% if selected_slot and selected_slot.id == sl.id %}selected{% endif %}>
+                    {{ sl.day }} {{ sl.start_time|time:"H:i" }}-{{ sl.end_time|time:"H:i" }} | {{ sl.subject.code }} | Div {{ sl.division.name }} | {{ sl.teacher.user.get_full_name|default:sl.teacher.user.username }}
+                </option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition">
+                Find Suggestions
+            </button>
+        </form>
+        {% if error_msg %}
+        <p class="mt-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{{ error_msg }}</p>
+        {% endif %}
+    </div>
+
+    {% if suggestions_data %}
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs space-y-4">
+        <div>
+            <h3 class="text-sm font-bold text-slate-900">
+                Ranked Rescheduling Suggestions — {{ suggestions_data.original.subject_name }} ({{ suggestions_data.original.day }} {{ suggestions_data.original.start_time }}–{{ suggestions_data.original.end_time }})
+            </h3>
+            <p class="text-xs text-slate-500">Confirming creates a new draft timetable version without overwriting the published schedule.</p>
+        </div>
+
+        <div class="space-y-2.5">
+            {% for sug in suggestions_data.suggestions %}
+            <div class="border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+                <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">{{ sug.type }}</span>
+                        <span class="text-xs font-semibold text-slate-900">{{ sug.day }} {{ sug.start_time }}–{{ sug.end_time }}</span>
+                        <span class="text-xs text-slate-600">Teacher: {{ sug.teacher_name }}</span>
+                        <span class="text-xs text-slate-600">Room: {{ sug.classroom_name|default:sug.laboratory_name }}</span>
+                        <span class="text-[11px] font-semibold text-emerald-700">Score: {{ sug.score }}</span>
+                    </div>
+                    <p class="text-[11px] text-slate-500">{{ sug.reasons|join:" • " }}</p>
+                </div>
+                <form method="post" class="flex items-center gap-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="slot_id" value="{{ suggestions_data.slot_id }}">
+                    <input type="hidden" name="teacher_id" value="{{ sug.teacher_id }}">
+                    <input type="hidden" name="day" value="{{ sug.day }}">
+                    <input type="hidden" name="start_time" value="{{ sug.start_time }}">
+                    <input type="hidden" name="end_time" value="{{ sug.end_time }}">
+                    <input type="hidden" name="classroom_id" value="{{ sug.classroom_id|default:'' }}">
+                    <input type="hidden" name="laboratory_id" value="{{ sug.laboratory_id|default:'' }}">
+                    <input type="hidden" name="reason" value="Staff confirmed reschedule ({{ sug.type }})">
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition">
+                        Confirm Reschedule (Draft)
+                    </button>
+                </form>
+            </div>
+            {% empty %}
+            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                No conflict-free rescheduling alternatives were found for this slot under current constraints.
+            </p>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Recent Reschedules</h3>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="text-slate-500 border-b border-slate-200">
+                    <tr>
+                        <th class="py-2 pr-4">Subject / Division</th>
+                        <th class="py-2 pr-4">New Schedule</th>
+                        <th class="py-2 pr-4">New Teacher</th>
+                        <th class="py-2 pr-4">Draft Version</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for r in recent_reschedules %}
+                    <tr>
+                        <td class="py-2.5 pr-4">{{ r.original_slot.subject.code }} ({{ r.original_slot.division.name }})</td>
+                        <td class="py-2.5 pr-4">{{ r.new_day }} {{ r.new_start_time|time:"H:i" }}–{{ r.new_end_time|time:"H:i" }}</td>
+                        <td class="py-2.5 pr-4">{{ r.new_teacher.user.get_full_name|default:r.new_teacher.user.username }}</td>
+                        <td class="py-2.5 pr-4">
+                            {% if r.new_timetable %}
+                            <a href="{% url 'staff:timetable_detail' id=r.new_timetable.id %}" class="text-indigo-600 font-semibold hover:underline">
+                                v{{ r.new_timetable.version }} ({{ r.new_timetable.status }})
+                            </a>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="py-4 text-slate-400">No reschedule records yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

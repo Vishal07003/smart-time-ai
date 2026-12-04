@@ -29,6 +29,7 @@ from .views import (
     LaboratoryDetailView,
     LaboratoryEditView,
     LaboratoryListView,
+    ReschedulingManageView,
     StaffDashboardHomeView,
     StaffLoginView,
     StaffLogoutView,
@@ -38,6 +39,7 @@ from .views import (
     StudentEditView,
     StudentListView,
     StudentToggleStatusView,
+    SubstitutionManageView,
     TeacherAvailabilityDeleteView,
     TeacherAvailabilityManageView,
     TeacherCreateView,
@@ -152,6 +154,10 @@ urlpatterns = [
     path("timetables/<uuid:timetable_id>/slots/create/", TimetableSlotCreateView.as_view(), name="timetable_slot_create"),
     path("timetables/<uuid:timetable_id>/slots/<uuid:slot_id>/edit/", TimetableSlotEditView.as_view(), name="timetable_slot_edit"),
     path("timetables/<uuid:timetable_id>/slots/<uuid:slot_id>/delete/", TimetableSlotDeleteView.as_view(), name="timetable_slot_delete"),
+
+    # Substitutions & Rescheduling
+    path("substitutions/", SubstitutionManageView.as_view(), name="substitutions"),
+    path("rescheduling/", ReschedulingManageView.as_view(), name="rescheduling"),
 ]
 
 

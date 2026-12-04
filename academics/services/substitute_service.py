@@ -149,15 +149,17 @@ class SubstituteSuggestionService:
         leave: Optional[TeacherLeave] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Finds all active, qualified, available substitute teacher candidates without clashes for a given slot.
+        Finds all active, qualified, available substitute teacher candidates without clashes for a given slot,
+        ranked by subject assignment priority, department match, and current workload.
         """
         # 1. Qualified teachers for the subject
         qualified_ts = TeacherSubject.objects.filter(
             subject=slot.subject
-        ).select_related("teacher", "teacher__user")
+        ).select_related("teacher", "teacher__user", "subject__program").order_by("priority", "teacher__employee_code")
 
         candidates: List[Dict[str, Any]] = []
         seen_teacher_ids: Set[str] = set()
+        subject_dept_id = slot.subject.program.department_id if (slot.subject and slot.subject.program_id) else None
 
         for ts in qualified_ts:
             teacher = ts.teacher
@@ -185,7 +187,7 @@ class SubstituteSuggestionService:
             if unavail_exists:
                 continue
 
-            # Check 4: Approved leave on that date/range if leave is provided
+            # Check 4: Approved leave on that date/range (use leave range if provided, else any approved leave on slot.day)
             if leave:
                 leave_conflict = TeacherLeave.objects.filter(
                     teacher=teacher,
@@ -226,6 +228,18 @@ class SubstituteSuggestionService:
             if sub_clash:
                 continue
 
+            # Workload & ranking criteria
+            published_load = TimetableSlot.objects.filter(
+                timetable__status=Timetable.Status.PUBLISHED,
+                teacher=teacher,
+            ).count()
+            active_sub_load = TeacherSubstitution.objects.filter(
+                status=TeacherSubstitution.Status.CONFIRMED,
+                substitute_teacher=teacher,
+            ).count()
+            current_load = published_load + active_sub_load
+            same_department = bool(subject_dept_id and teacher.department_id == subject_dept_id)
+
             seen_teacher_ids.add(teacher_id_str)
             candidates.append(
                 {
@@ -235,9 +249,21 @@ class SubstituteSuggestionService:
                     "qualification_match": True,
                     "available": True,
                     "has_clash": False,
+                    "priority": ts.priority,
+                    "same_department": same_department,
+                    "current_load": current_load,
                 }
             )
 
+        # Rank: lowest TeacherSubject priority first, same department first, lowest current workload, then employee_code
+        candidates.sort(
+            key=lambda c: (
+                c["priority"],
+                0 if c["same_department"] else 1,
+                c["current_load"],
+                c["employee_code"],
+            )
+        )
         return candidates
 
     @classmethod
@@ -376,12 +402,15 @@ class SubstituteSuggestionService:
             assigned_by=assigned_by,
         )
 
-        # 11. Create Notification for substitute teacher
+        # 11. Create Notifications for substitute teacher, original teacher, and affected students
+        from accounts.models import StudentProfile
+
         start_str = slot.start_time.strftime("%H:%M") if hasattr(slot.start_time, "strftime") else str(slot.start_time)[:5]
         end_str = slot.end_time.strftime("%H:%M") if hasattr(slot.end_time, "strftime") else str(slot.end_time)[:5]
         div_str = f", Division {slot.division.name}" if slot.division else ""
         sub_name = slot.subject.name if slot.subject else "Class"
         day_str = slot.day.capitalize() if slot.day else ""
+        sub_teacher_name = substitute.user.get_full_name() or substitute.user.username
 
         Notification.objects.create(
             recipient=substitute.user,
@@ -390,6 +419,37 @@ class SubstituteSuggestionService:
             message=f"You have been assigned as substitute for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
             related_substitution=substitution,
         )
+
+        if slot.teacher and slot.teacher.user_id and slot.teacher.user_id != substitute.user_id:
+            Notification.objects.create(
+                recipient=slot.teacher.user,
+                notification_type=Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+                title="Substitute Confirmed for Your Class",
+                message=f"{sub_teacher_name} has been assigned as substitute for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
+                related_substitution=substitution,
+            )
+
+        if slot.division_id:
+            students_qs = StudentProfile.objects.filter(
+                division_id=slot.division_id,
+                status=StudentProfile.Status.ACTIVE,
+                user__is_active=True,
+            ).select_related("user")
+            if slot.batch_id:
+                students_qs = students_qs.filter(batch_id=slot.batch_id)
+
+            student_notifications = [
+                Notification(
+                    recipient=sp.user,
+                    notification_type=Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+                    title="Substitute Teacher Update",
+                    message=f"{sub_teacher_name} will conduct {sub_name} on {day_str} {start_str}–{end_str}{div_str}.",
+                    related_substitution=substitution,
+                )
+                for sp in students_qs
+            ]
+            if student_notifications:
+                Notification.objects.bulk_create(student_notifications)
 
         # Phase 11: Log substitute assigned history
         from academics.services.timetable_history_service import TimetableHistoryService

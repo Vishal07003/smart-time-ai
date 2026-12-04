@@ -20,17 +20,21 @@ from academics.models import (
     PracticalBatch,
     Program,
     Semester,
+    SlotReschedule,
     Subject,
     TeacherAvailability,
     TeacherLeave,
     TeacherSubject,
+    TeacherSubstitution,
     Timetable,
     TimetableChangeLog,
     TimetableConflict,
     TimetableSlot,
 )
 from academics.services.conflict_detection import ConflictDetectionService
+from academics.services.rescheduling_service import ReschedulingSuggestionService
 from academics.services.staff_dashboard_service import StaffDashboardService
+from academics.services.substitute_service import SubstituteSuggestionService
 from academics.services.timetable_generator import TimetableGenerationService
 from academics.services.timetable_history_service import TimetableHistoryService
 from academics.services.timetable_solver import SolverConfig, TimetableSolver
@@ -2640,30 +2644,27 @@ class TimetableConflictListView(StaffRequiredMixin, View):
 
 class TimetableOptimizeView(StaffRequiredMixin, View):
     """
-    Staff action to re-run optimization on a generated/review timetable.
+    Staff action to safely optimize an existing timetable into a new GENERATED draft version
+    while preserving existing assignments where possible.
     """
 
     def post(self, request, id, *args, **kwargs):
         timetable = get_object_or_404(Timetable, id=id)
 
-        if timetable.status == Timetable.Status.PUBLISHED:
-            messages.error(request, "Cannot re-optimize an already PUBLISHED timetable.")
-            return redirect("staff:timetable_detail", id=timetable.id)
-
         if timetable.status == Timetable.Status.ARCHIVED:
             messages.error(request, "Cannot optimize an ARCHIVED timetable.")
             return redirect("staff:timetable_detail", id=timetable.id)
 
-        # Run solver with optimization enabled
-        service = TimetableGenerationService(
-            semester_id=timetable.semester_id,
-            academic_year=timetable.academic_year,
+        result = TimetableGenerationService.optimize_existing(
+            timetable_id=timetable.id,
             created_by=request.user,
         )
-        result = service.generate()
 
         if result.get("status") in (TimetableSolver.STATUS_OPTIMAL, TimetableSolver.STATUS_FEASIBLE):
-            messages.success(request, f"Timetable optimized successfully! New version created: v{result.get('version')}.")
+            messages.success(
+                request,
+                f"Optimized draft created (v{result.get('version')}, preserved {result.get('preserved_slots', 0)}/{result.get('total_slots', 0)} slots). Review and publish when ready.",
+            )
             return redirect("staff:timetable_detail", id=result.get("timetable_id"))
         else:
             messages.error(request, f"Optimization could not find a feasible solution: {', '.join(result.get('errors', []))}")
@@ -2787,6 +2788,175 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
             "actions": TimetableChangeLog.Action.choices,
         }
         return render(request, self.template_name, context)
+
+
+class SubstitutionManageView(StaffRequiredMixin, View):
+    """
+    Staff screen for viewing approved teacher leaves, affected published slots,
+    ranked substitute recommendations, and confirming substitutions.
+    """
+
+    template_name = "staff/timetables/substitutions.html"
+
+    def get(self, request, *args, **kwargs):
+        leave_id = request.GET.get("leave")
+        approved_leaves = TeacherLeave.objects.filter(
+            status=TeacherLeave.Status.APPROVED
+        ).select_related("teacher", "teacher__user").order_by("-start_date")
+
+        selected_leave = None
+        suggestions_data = None
+        if leave_id:
+            selected_leave = get_object_or_404(
+                TeacherLeave.objects.select_related("teacher", "teacher__user"),
+                id=leave_id,
+                status=TeacherLeave.Status.APPROVED,
+            )
+        elif approved_leaves.exists():
+            selected_leave = approved_leaves.first()
+
+        if selected_leave:
+            suggestions_data = SubstituteSuggestionService.get_suggestions_for_leave(selected_leave)
+
+        recent_substitutions = TeacherSubstitution.objects.select_related(
+            "timetable_slot",
+            "timetable_slot__subject",
+            "timetable_slot__division",
+            "absent_teacher__user",
+            "substitute_teacher__user",
+        ).order_by("-assigned_at")[:15]
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "approved_leaves": approved_leaves,
+                "selected_leave": selected_leave,
+                "suggestions_data": suggestions_data,
+                "recent_substitutions": recent_substitutions,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        slot_id = request.POST.get("slot_id")
+        substitute_teacher_id = request.POST.get("substitute_teacher_id")
+        leave_id = request.POST.get("leave_id") or None
+        reason = request.POST.get("reason", "").strip()
+
+        try:
+            sub = SubstituteSuggestionService.confirm_substitution(
+                slot_id=slot_id,
+                substitute_teacher_id=substitute_teacher_id,
+                reason=reason,
+                assigned_by=request.user,
+                teacher_leave_id=leave_id,
+            )
+            messages.success(
+                request,
+                f"Substitute confirmed: {sub.substitute_teacher.user.get_full_name() or sub.substitute_teacher.user.username} assigned.",
+            )
+        except DjangoValidationError as e:
+            err_text = "; ".join(e.messages) if hasattr(e, "messages") else str(e)
+            messages.error(request, f"Could not confirm substitution: {err_text}")
+
+        redirect_url = reverse("staff:substitutions")
+        if leave_id:
+            redirect_url = f"{redirect_url}?leave={leave_id}"
+        return redirect(redirect_url)
+
+
+class ReschedulingManageView(StaffRequiredMixin, View):
+    """
+    Staff screen for inspecting a published timetable slot, reviewing ranked
+    rescheduling suggestions, and creating a draft timetable version on confirmation.
+    """
+
+    template_name = "staff/timetables/rescheduling.html"
+
+    def get(self, request, *args, **kwargs):
+        slot_id = request.GET.get("slot")
+        published_slots = (
+            TimetableSlot.objects.filter(timetable__status=Timetable.Status.PUBLISHED)
+            .exclude(status=TimetableSlot.Status.CANCELLED)
+            .select_related("timetable", "timetable__semester", "subject", "division", "teacher__user")
+            .order_by("day", "start_time")
+        )
+
+        selected_slot = None
+        suggestions_data = None
+        error_msg = None
+
+        if slot_id:
+            selected_slot = get_object_or_404(
+                TimetableSlot.objects.select_related(
+                    "timetable", "subject", "division", "batch", "teacher__user", "classroom", "laboratory"
+                ),
+                id=slot_id,
+            )
+            try:
+                suggestions_data = ReschedulingSuggestionService.get_suggestions_for_slot(selected_slot.id)
+            except Exception as e:
+                error_msg = str(e)
+
+        recent_reschedules = SlotReschedule.objects.select_related(
+            "original_slot__subject",
+            "original_slot__division",
+            "new_teacher__user",
+            "new_timetable",
+        ).order_by("-created_at")[:15]
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "published_slots": published_slots,
+                "selected_slot": selected_slot,
+                "suggestions_data": suggestions_data,
+                "error_msg": error_msg,
+                "recent_reschedules": recent_reschedules,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        slot_id = request.POST.get("slot_id")
+        teacher_id = request.POST.get("teacher_id")
+        day = request.POST.get("day")
+        start_time = request.POST.get("start_time")
+        end_time = request.POST.get("end_time")
+        classroom_id = request.POST.get("classroom_id") or None
+        laboratory_id = request.POST.get("laboratory_id") or None
+        reason = request.POST.get("reason", "").strip()
+
+        try:
+            result = ReschedulingSuggestionService.confirm_reschedule(
+                slot_id=slot_id,
+                teacher_id=teacher_id,
+                day=day,
+                start_time=start_time,
+                end_time=end_time,
+                classroom_id=classroom_id,
+                laboratory_id=laboratory_id,
+                reason=reason,
+                user=request.user,
+            )
+            new_tt_id = result["new_timetable"]["id"]
+            messages.success(
+                request,
+                f"Rescheduled draft v{result['new_timetable']['version']} created. Review and publish when ready.",
+            )
+            return redirect("staff:timetable_detail", id=new_tt_id)
+        except DjangoValidationError as e:
+            err_text = "; ".join(e.messages) if hasattr(e, "messages") else str(e)
+            messages.error(request, f"Could not confirm reschedule: {err_text}")
+
+        redirect_url = reverse("staff:rescheduling")
+        if slot_id:
+            redirect_url = f"{redirect_url}?slot={slot_id}"
+        return redirect(redirect_url)
 
 
 

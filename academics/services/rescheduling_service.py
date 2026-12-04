@@ -17,6 +17,7 @@ from django.db.models import Max, Q
 from academics.models import (
     Classroom,
     Laboratory,
+    Notification,
     Semester,
     SlotReschedule,
     Subject,
@@ -49,35 +50,66 @@ class ReschedulingSuggestionService:
     ]
 
     @classmethod
-    def get_time_slots_for_timetable(cls, timetable: Timetable, default_start: time, default_end: time) -> List[Tuple[time, time]]:
+    def get_time_slots_for_timetable(
+        cls,
+        timetable: Timetable,
+        default_start: time,
+        default_end: time,
+        required_minutes: Optional[int] = None,
+    ) -> List[Tuple[time, time]]:
         """
-        Retrieves unique time slot intervals existing in the timetable.
-        Falls back to standard daily intervals if few exist.
+        Retrieves candidate time slot intervals matching the required session duration.
+        For multi-hour practicals, generates contiguous intervals of `required_minutes`
+        across 09:00-17:00 so practical blocks are never silently shortened.
         """
+        orig_minutes = int(
+            (datetime.combine(datetime.today(), default_end) - datetime.combine(datetime.today(), default_start)).total_seconds() // 60
+        )
+        target_minutes = max(orig_minutes, required_minutes or orig_minutes)
+
+        time_pairs: Set[Tuple[time, time]] = set()
+        if orig_minutes >= target_minutes:
+            time_pairs.add((default_start, default_end))
+
         existing_slots = (
             TimetableSlot.objects.filter(timetable=timetable)
             .values_list("start_time", "end_time")
             .distinct()
         )
-        time_pairs = set(existing_slots)
-        time_pairs.add((default_start, default_end))
+        for s_t, e_t in existing_slots:
+            dur = int((datetime.combine(datetime.today(), e_t) - datetime.combine(datetime.today(), s_t)).total_seconds() // 60)
+            if dur >= target_minutes:
+                time_pairs.add((s_t, e_t))
 
-        # Add common hourly lecture slots between 09:00 and 17:00
-        standard_hours = [
-            (time(9, 0), time(10, 0)),
-            (time(10, 0), time(11, 0)),
-            (time(11, 0), time(12, 0)),
-            (time(12, 0), time(13, 0)),
-            (time(13, 0), time(14, 0)),
-            (time(14, 0), time(15, 0)),
-            (time(15, 0), time(16, 0)),
-            (time(16, 0), time(17, 0)),
-        ]
-        for pair in standard_hours:
-            time_pairs.add(pair)
+        # Build contiguous intervals of target_minutes across 09:00 - 17:00 in 60-min steps
+        step = timedelta(minutes=60)
+        dur_td = timedelta(minutes=target_minutes)
+        curr = datetime.combine(datetime.today(), time(9, 0))
+        day_end = datetime.combine(datetime.today(), time(17, 0))
+        while curr + dur_td <= day_end:
+            time_pairs.add((curr.time(), (curr + dur_td).time()))
+            curr += step
 
-        # Sort chronologically by start time, then end time
         return sorted(list(time_pairs), key=lambda x: (x[0], x[1]))
+
+    @classmethod
+    def resolve_required_capacity(cls, division: Any, batch: Optional[Any]) -> Optional[int]:
+        """
+        Returns active enrolled student count (> 0) if available, otherwise batch/division capacity.
+        """
+        from accounts.models import StudentProfile
+
+        if batch:
+            cnt = StudentProfile.objects.filter(
+                batch=batch, status=StudentProfile.Status.ACTIVE, user__is_active=True
+            ).count()
+            return cnt if cnt > 0 else batch.capacity
+        if division:
+            cnt = StudentProfile.objects.filter(
+                division=division, status=StudentProfile.Status.ACTIVE, user__is_active=True
+            ).count()
+            return cnt if cnt > 0 else division.capacity
+        return None
 
     @classmethod
     def is_teacher_on_leave_on_day(cls, teacher: TeacherProfile, day: str) -> bool:
@@ -262,7 +294,7 @@ class ReschedulingSuggestionService:
         orig_day = slot.day
         orig_start = slot.start_time
         orig_end = slot.end_time
-        required_capacity = batch.capacity if batch else (division.capacity if division else 30)
+        required_capacity = cls.resolve_required_capacity(division, batch) or 30
 
         # 1. Qualified Teachers for Subject
         qualified_teacher_profiles = list(
@@ -275,8 +307,15 @@ class ReschedulingSuggestionService:
             .distinct()
         )
 
-        # 2. Time intervals to test
-        time_intervals = cls.get_time_slots_for_timetable(slot.timetable, orig_start, orig_end)
+        # 2. Time intervals to test (preserving practical duration)
+        req_minutes = (
+            subject.duration_minutes
+            if session_type == TimetableSlot.SessionType.PRACTICAL and subject and subject.duration_minutes
+            else None
+        )
+        time_intervals = cls.get_time_slots_for_timetable(
+            slot.timetable, orig_start, orig_end, required_minutes=req_minutes
+        )
 
         # 3. Candidate Rooms
         candidate_classrooms: List[Classroom] = []
@@ -609,6 +648,20 @@ class ReschedulingSuggestionService:
         if start_t >= end_t:
             raise ValidationError({"end_time": "End time must be strictly after start time."})
 
+        if slot.session_type == TimetableSlot.SessionType.PRACTICAL and slot.subject and slot.subject.duration_minutes:
+            resched_minutes = int(
+                (datetime.combine(datetime.today(), end_t) - datetime.combine(datetime.today(), start_t)).total_seconds() // 60
+            )
+            if resched_minutes < slot.subject.duration_minutes:
+                raise ValidationError(
+                    {
+                        "end_time": (
+                            f"Practical session '{slot.subject.code}' requires at least "
+                            f"{slot.subject.duration_minutes} minutes."
+                        )
+                    }
+                )
+
         # Check Teacher Availability & Leave & Clashes
         if not cls.is_teacher_available_at(new_teacher, day, start_t, end_t, exclude_slot_id=slot.id):
             raise ValidationError(
@@ -624,7 +677,7 @@ class ReschedulingSuggestionService:
         # Fetch and validate Room
         new_classroom = None
         new_laboratory = None
-        required_capacity = slot.batch.capacity if slot.batch else (slot.division.capacity if slot.division else 30)
+        required_capacity = cls.resolve_required_capacity(slot.division, slot.batch) or 30
 
         if slot.session_type == TimetableSlot.SessionType.PRACTICAL:
             lab_target = laboratory_id or (slot.laboratory_id if slot.laboratory else None)
@@ -732,6 +785,48 @@ class ReschedulingSuggestionService:
             reason=reason,
             new_timetable=new_timetable,
         )
+
+        # Notify affected teachers and students
+        from accounts.models import StudentProfile
+
+        sub_name = slot.subject.name if slot.subject else "Class"
+        div_str = f", Division {slot.division.name}" if slot.division else ""
+        day_str = day.capitalize()
+        time_str = f"{str(start_t)[:5]}–{str(end_t)[:5]}"
+
+        if new_teacher.user_id:
+            Notification.objects.create(
+                recipient=new_teacher.user,
+                notification_type=Notification.NotificationType.GENERAL,
+                title="Class Rescheduled (Draft Created)",
+                message=f"{sub_name}{div_str} has been rescheduled to {day_str} {time_str} (draft v{new_timetable.version}).",
+            )
+        if slot.teacher and slot.teacher.user_id and slot.teacher.user_id != new_teacher.user_id:
+            Notification.objects.create(
+                recipient=slot.teacher.user,
+                notification_type=Notification.NotificationType.GENERAL,
+                title="Class Rescheduled (Draft Created)",
+                message=f"Your {sub_name}{div_str} class has a rescheduled draft at {day_str} {time_str} (v{new_timetable.version}).",
+            )
+        if slot.division_id:
+            students_qs = StudentProfile.objects.filter(
+                division_id=slot.division_id,
+                status=StudentProfile.Status.ACTIVE,
+                user__is_active=True,
+            ).select_related("user")
+            if slot.batch_id:
+                students_qs = students_qs.filter(batch_id=slot.batch_id)
+            student_notifs = [
+                Notification(
+                    recipient=sp.user,
+                    notification_type=Notification.NotificationType.GENERAL,
+                    title="Schedule Reschedule Update",
+                    message=f"{sub_name}{div_str} has a rescheduled draft for {day_str} {time_str} (v{new_timetable.version}).",
+                )
+                for sp in students_qs
+            ]
+            if student_notifs:
+                Notification.objects.bulk_create(student_notifs)
 
         return {
             "reschedule_id": str(reschedule.id),

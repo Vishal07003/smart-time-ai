@@ -1,0 +1,101 @@
+{% extends 'staff/base.html' %}
+
+{% block header_title %}Teacher Substitutions{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Select Approved Teacher Leave</h3>
+        <form method="get" class="flex flex-wrap items-center gap-3">
+            <select name="leave" class="px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white min-w-[280px]">
+                {% for lv in approved_leaves %}
+                <option value="{{ lv.id }}" {% if selected_leave and selected_leave.id == lv.id %}selected{% endif %}>
+                    {{ lv.teacher.user.get_full_name|default:lv.teacher.user.username }} ({{ lv.start_date }} to {{ lv.end_date }})
+                </option>
+                {% empty %}
+                <option value="">No approved teacher leaves found</option>
+                {% endfor %}
+            </select>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition">
+                Load Affected Slots
+            </button>
+        </form>
+    </div>
+
+    {% if suggestions_data %}
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs space-y-4">
+        <div class="flex items-center justify-between">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900">Affected Published Slots — {{ suggestions_data.teacher.name }}</h3>
+                <p class="text-xs text-slate-500">Ranked, conflict-free substitute candidates are shown per slot.</p>
+            </div>
+        </div>
+
+        {% for item in suggestions_data.affected_slots %}
+        <div class="border border-slate-200 rounded-xl p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <span class="text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-1 rounded-lg">{{ item.day }} {{ item.start_time|slice:":5" }}–{{ item.end_time|slice:":5" }}</span>
+                    <span class="ml-2 text-sm font-semibold text-slate-900">{{ item.subject.code }} — {{ item.subject.name }}</span>
+                    <span class="ml-2 text-xs text-slate-500">Div {{ item.division.name }}{% if item.batch %} ({{ item.batch.name }}){% endif %}</span>
+                </div>
+            </div>
+
+            {% if item.candidates %}
+            <form method="post" class="flex flex-wrap items-center gap-3">
+                {% csrf_token %}
+                <input type="hidden" name="slot_id" value="{{ item.slot_id }}">
+                <input type="hidden" name="leave_id" value="{{ selected_leave.id }}">
+                <select name="substitute_teacher_id" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white min-w-[260px]" required>
+                    {% for cand in item.candidates %}
+                    <option value="{{ cand.teacher_id }}">
+                        {{ cand.name }} ({{ cand.employee_code }}) — Priority {{ cand.priority }}, Load {{ cand.current_load }}
+                    </option>
+                    {% endfor %}
+                </select>
+                <input type="text" name="reason" placeholder="Optional reason" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition">
+                    Confirm Substitute
+                </button>
+            </form>
+            {% else %}
+            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                No eligible, conflict-free substitute teacher is available for this slot. Consider rescheduling via the Rescheduling page.
+            </p>
+            {% endif %}
+        </div>
+        {% empty %}
+        <p class="text-xs text-slate-500">No published timetable slots are affected by this leave.</p>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Recent Substitutions</h3>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="text-slate-500 border-b border-slate-200">
+                    <tr>
+                        <th class="py-2 pr-4">Slot</th>
+                        <th class="py-2 pr-4">Absent Teacher</th>
+                        <th class="py-2 pr-4">Substitute Teacher</th>
+                        <th class="py-2 pr-4">Status</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for sub in recent_substitutions %}
+                    <tr>
+                        <td class="py-2.5 pr-4">{{ sub.timetable_slot.day }} {{ sub.timetable_slot.start_time }} — {{ sub.timetable_slot.subject.code }} ({{ sub.timetable_slot.division.name }})</td>
+                        <td class="py-2.5 pr-4">{{ sub.absent_teacher.user.get_full_name|default:sub.absent_teacher.user.username }}</td>
+                        <td class="py-2.5 pr-4 font-semibold">{{ sub.substitute_teacher.user.get_full_name|default:sub.substitute_teacher.user.username }}</td>
+                        <td class="py-2.5 pr-4"><span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">{{ sub.status }}</span></td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="py-4 text-slate-400">No substitution records yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
