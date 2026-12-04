@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import uuid
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -412,21 +413,26 @@ class SubstituteSuggestionService:
         day_str = slot.day.capitalize() if slot.day else ""
         sub_teacher_name = substitute.user.get_full_name() or substitute.user.username
 
-        Notification.objects.create(
-            recipient=substitute.user,
-            notification_type=Notification.NotificationType.SUBSTITUTION_ASSIGNED,
-            title="Substitute Class Assigned",
-            message=f"You have been assigned as substitute for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
-            related_substitution=substitution,
+        created_notifications = []
+        created_notifications.append(
+            Notification.objects.create(
+                recipient=substitute.user,
+                notification_type=Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+                title="Substitute Class Assigned",
+                message=f"You have been assigned as substitute for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
+                related_substitution=substitution,
+            )
         )
 
         if slot.teacher and slot.teacher.user_id and slot.teacher.user_id != substitute.user_id:
-            Notification.objects.create(
-                recipient=slot.teacher.user,
-                notification_type=Notification.NotificationType.SUBSTITUTION_ASSIGNED,
-                title="Substitute Confirmed for Your Class",
-                message=f"{sub_teacher_name} has been assigned as substitute for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
-                related_substitution=substitution,
+            created_notifications.append(
+                Notification.objects.create(
+                    recipient=slot.teacher.user,
+                    notification_type=Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+                    title="Substitute Confirmed for Your Class",
+                    message=f"{sub_teacher_name} has been assigned as substitute for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
+                    related_substitution=substitution,
+                )
             )
 
         if slot.division_id:
@@ -449,7 +455,14 @@ class SubstituteSuggestionService:
                 for sp in students_qs
             ]
             if student_notifications:
-                Notification.objects.bulk_create(student_notifications)
+                created_notifications.extend(Notification.objects.bulk_create(student_notifications))
+
+        if created_notifications:
+            from academics.services.fcm_service import FCMService
+            slot_id_str = str(slot.id)
+            transaction.on_commit(
+                lambda: FCMService.dispatch_notifications_push(created_notifications, slot_id=slot_id_str)
+            )
 
         # Phase 11: Log substitute assigned history
         from academics.services.timetable_history_service import TimetableHistoryService
@@ -564,12 +577,17 @@ class SubstituteSuggestionService:
             day_str = slot.day.capitalize() if slot.day else ""
             teacher_name = user.get_full_name() or user.username
 
-            Notification.objects.create(
+            staff_notif = Notification.objects.create(
                 recipient=substitution.assigned_by,
                 notification_type=Notification.NotificationType.SUBSTITUTION_ACCEPTED,
                 title="Substitute Assignment Accepted",
                 message=f"{teacher_name} accepted substitute assignment for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
                 related_substitution=substitution,
+            )
+            from academics.services.fcm_service import FCMService
+            slot_id_str = str(slot.id)
+            transaction.on_commit(
+                lambda: FCMService.dispatch_notifications_push([staff_notif], slot_id=slot_id_str)
             )
 
         return substitution
@@ -626,12 +644,17 @@ class SubstituteSuggestionService:
             day_str = slot.day.capitalize() if slot.day else ""
             teacher_name = user.get_full_name() or user.username
 
-            Notification.objects.create(
+            staff_notif = Notification.objects.create(
                 recipient=substitution.assigned_by,
                 notification_type=Notification.NotificationType.SUBSTITUTION_DECLINED,
                 title="Substitute Assignment Declined",
                 message=f"{teacher_name} declined substitute assignment for {sub_name}, {day_str} {start_str}–{end_str}{div_str}.",
                 related_substitution=substitution,
+            )
+            from academics.services.fcm_service import FCMService
+            slot_id_str = str(slot.id)
+            transaction.on_commit(
+                lambda: FCMService.dispatch_notifications_push([staff_notif], slot_id=slot_id_str)
             )
 
         return substitution

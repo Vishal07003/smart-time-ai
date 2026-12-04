@@ -794,19 +794,24 @@ class ReschedulingSuggestionService:
         day_str = day.capitalize()
         time_str = f"{str(start_t)[:5]}–{str(end_t)[:5]}"
 
+        created_notifications = []
         if new_teacher.user_id:
-            Notification.objects.create(
-                recipient=new_teacher.user,
-                notification_type=Notification.NotificationType.GENERAL,
-                title="Class Rescheduled (Draft Created)",
-                message=f"{sub_name}{div_str} has been rescheduled to {day_str} {time_str} (draft v{new_timetable.version}).",
+            created_notifications.append(
+                Notification.objects.create(
+                    recipient=new_teacher.user,
+                    notification_type=Notification.NotificationType.GENERAL,
+                    title="Class Rescheduled (Draft Created)",
+                    message=f"{sub_name}{div_str} has been rescheduled to {day_str} {time_str} (draft v{new_timetable.version}).",
+                )
             )
         if slot.teacher and slot.teacher.user_id and slot.teacher.user_id != new_teacher.user_id:
-            Notification.objects.create(
-                recipient=slot.teacher.user,
-                notification_type=Notification.NotificationType.GENERAL,
-                title="Class Rescheduled (Draft Created)",
-                message=f"Your {sub_name}{div_str} class has a rescheduled draft at {day_str} {time_str} (v{new_timetable.version}).",
+            created_notifications.append(
+                Notification.objects.create(
+                    recipient=slot.teacher.user,
+                    notification_type=Notification.NotificationType.GENERAL,
+                    title="Class Rescheduled (Draft Created)",
+                    message=f"Your {sub_name}{div_str} class has a rescheduled draft at {day_str} {time_str} (v{new_timetable.version}).",
+                )
             )
         if slot.division_id:
             students_qs = StudentProfile.objects.filter(
@@ -826,7 +831,14 @@ class ReschedulingSuggestionService:
                 for sp in students_qs
             ]
             if student_notifs:
-                Notification.objects.bulk_create(student_notifs)
+                created_notifications.extend(Notification.objects.bulk_create(student_notifs))
+
+        if created_notifications:
+            from academics.services.fcm_service import FCMService
+            new_slot_id_str = str(new_slot.id)
+            transaction.on_commit(
+                lambda: FCMService.dispatch_notifications_push(created_notifications, slot_id=new_slot_id_str)
+            )
 
         return {
             "reschedule_id": str(reschedule.id),
