@@ -149,16 +149,8 @@
                 <!-- RECORDS -->
                 <div class="space-y-1">
                     <div class="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Records</div>
-                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 transition whitespace-nowrap overflow-hidden">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="nav-icon text-slate-400"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
-                        <span class="truncate">Notifications</span>
-                    </a>
-                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 transition whitespace-nowrap overflow-hidden">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="nav-icon text-slate-400"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                        <span class="truncate">Marksheets</span>
-                    </a>
-                    <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 transition whitespace-nowrap overflow-hidden">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="nav-icon text-slate-400"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    <a href="{% url 'staff:timetable_history' %}" class="relative flex items-center gap-3 px-3 py-2 rounded-xl {% if 'timetable_history' in request.resolver_match.url_name %}text-indigo-700 bg-indigo-50/70 font-semibold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-indigo-600 before:rounded-r{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium{% endif %} transition whitespace-nowrap overflow-hidden">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="nav-icon {% if 'timetable_history' in request.resolver_match.url_name %}text-indigo-600{% else %}text-slate-400{% endif %}"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                         <span class="truncate">History</span>
                     </a>
                 </div>
@@ -205,30 +197,8 @@
                     </div>
                 </div>
 
-                <!-- Right: Search, Notifications & Profile -->
+                <!-- Right: Profile & Sign Out -->
                 <div class="flex items-center gap-3 sm:gap-4">
-                    <!-- Search Field (Compact & Refined) -->
-                    <div class="hidden md:flex items-center relative">
-                        <span class="absolute left-2.5 text-slate-400">
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-                            </svg>
-                        </span>
-                        <input type="text" placeholder="Search operations..." class="w-36 md:w-44 lg:w-48 pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200/80 rounded-lg text-slate-800 placeholder-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500 transition">
-                    </div>
-
-                    <!-- Notification Icon -->
-                    <div class="relative">
-                        <button type="button" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition" aria-label="Notifications">
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/>
-                            </svg>
-                            <span class="absolute top-1 right-1 h-2 w-2 rounded-full bg-indigo-600 ring-2 ring-white"></span>
-                        </button>
-                    </div>
-
-                    <div class="h-4 w-px bg-slate-200"></div>
-
                     <!-- User Profile Area -->
                     <div class="flex items-center gap-2">
                         <div class="h-7.5 w-7.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-100 flex items-center justify-center text-xs flex-shrink-0">
