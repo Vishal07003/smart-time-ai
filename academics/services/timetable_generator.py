@@ -4,6 +4,7 @@ Orchestrates database extraction, session expansion, CP-SAT solver execution,
 and atomic timetable persistence with conflict checking.
 """
 
+from datetime import date
 from typing import Any, Dict, List, Optional
 from django.db import models, transaction
 from django.db.models import Max
@@ -23,7 +24,11 @@ from academics.models import (
     TimetableSlot,
 )
 from academics.services.conflict_detection import ConflictDetectionService
-from academics.services.timetable_solver import SolverConfig, TimetableSolver
+from academics.services.timetable_solver import (
+    SolverConfig,
+    TimetableSolver,
+    extract_leave_days,
+)
 
 
 class TimetableGenerationService:
@@ -38,12 +43,18 @@ class TimetableGenerationService:
         created_by: Any = None,
         config: Optional[SolverConfig] = None,
         constraints: Optional[List[Any]] = None,
+        division_id: Optional[Any] = None,
+        effective_start_date: Optional[date] = None,
+        effective_end_date: Optional[date] = None,
     ):
         self.semester_id = semester_id
         self.academic_year = str(academic_year).strip()
         self.created_by = created_by
         self.config = config or SolverConfig()
         self.constraints = constraints or []
+        self.division_id = division_id
+        self.effective_start_date = effective_start_date
+        self.effective_end_date = effective_end_date
 
     def generate(self) -> Dict[str, Any]:
         """
@@ -61,9 +72,10 @@ class TimetableGenerationService:
             }
 
         # 2. Load Divisions and Batches
-        divisions = list(
-            Division.objects.filter(semester=semester).prefetch_related("batches")
-        )
+        div_qs = Division.objects.filter(semester=semester)
+        if self.division_id:
+            div_qs = div_qs.filter(id=self.division_id)
+        divisions = list(div_qs.prefetch_related("batches"))
         if not divisions:
             return {
                 "status": TimetableSolver.STATUS_INFEASIBLE,
@@ -186,13 +198,12 @@ class TimetableGenerationService:
                 TeacherLeave.objects.filter(teacher=t_profile, status=TeacherLeave.Status.APPROVED)
             )
 
-            # Map leave days if any
-            leave_days_set = set()
-            for l in leaves:
-                # If start_date == end_date or covers specific days, can capture day of week
-                # Day names from date:
-                # l.start_date.strftime("%A").upper()
-                pass
+            leave_days_set = extract_leave_days(
+                leaves,
+                effective_start_date=self.effective_start_date or self.config.effective_start_date,
+                effective_end_date=self.effective_end_date or self.config.effective_end_date,
+                academic_year=self.academic_year,
+            )
 
             teachers_data.append(
                 {

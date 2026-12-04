@@ -4,11 +4,73 @@ Phase 6: Reusable constraint satisfaction solver engine.
 """
 
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
-from typing import Any, Dict, List, Optional, Set, Tuple
+from datetime import date, datetime, time, timedelta
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import uuid
 
 from ortools.sat.python import cp_model
+
+
+ALL_WEEKDAYS: Tuple[str, ...] = (
+    "MONDAY",
+    "TUESDAY",
+    "WEDNESDAY",
+    "THURSDAY",
+    "FRIDAY",
+    "SATURDAY",
+    "SUNDAY",
+)
+
+
+def extract_leave_days(
+    leaves: Iterable[Any],
+    effective_start_date: Optional[date] = None,
+    effective_end_date: Optional[date] = None,
+    academic_year: Optional[str] = None,
+) -> Set[str]:
+    """
+    Converts approved TeacherLeave records into uppercase weekday names,
+    clipped to the timetable's effective date range or academic year bounds.
+    """
+    bound_start: Optional[date] = None
+    bound_end: Optional[date] = None
+
+    if academic_year and "-" in str(academic_year):
+        parts = str(academic_year).strip().split("-")
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            bound_start = date(int(parts[0]), 1, 1)
+            bound_end = date(int(parts[1]), 12, 31)
+
+    if effective_start_date is not None:
+        bound_start = effective_start_date
+    if effective_end_date is not None:
+        bound_end = effective_end_date
+
+    leave_days: Set[str] = set()
+    for leave in leaves:
+        if getattr(leave, "status", None) != "APPROVED":
+            continue
+
+        l_start = leave.start_date
+        l_end = leave.end_date
+        if bound_start is not None:
+            l_start = max(l_start, bound_start)
+        if bound_end is not None:
+            l_end = min(l_end, bound_end)
+
+        if l_start > l_end:
+            continue
+
+        if (l_end - l_start).days >= 7:
+            leave_days.update(ALL_WEEKDAYS)
+            break
+
+        curr = l_start
+        while curr <= l_end:
+            leave_days.add(curr.strftime("%A").upper())
+            curr += timedelta(days=1)
+
+    return leave_days
 
 
 @dataclass
@@ -96,6 +158,8 @@ class SolverConfig:
     deterministic: bool = True
     optimization: OptimizationConfig = field(default_factory=OptimizationConfig)
     custom_constraints: List[Any] = field(default_factory=list)
+    effective_start_date: Optional[date] = None
+    effective_end_date: Optional[date] = None
 
 
 class TimetableSolver:
@@ -381,6 +445,22 @@ class TimetableSolver:
             if not session_var_map[s.id]:
                 has_empty_candidates = True
                 conflicts.append(f"UNSCHEDULEABLE_SESSION: Session {s.id} cannot be placed in any valid timeslot/resource combination.")
+                qualified_for_s = [
+                    t for t in teachers_by_id.values()
+                    if (not s.allowed_teacher_ids or t.id in s.allowed_teacher_ids)
+                    and s.subject_id in t.qualified_subject_ids
+                ]
+                if qualified_for_s and all(
+                    all(slot.day in t.leave_days for slot in self.time_slots)
+                    for t in qualified_for_s
+                ):
+                    errors.append(
+                        f"Session {s.id} cannot be scheduled: all qualified teachers are on approved leave across all configured days."
+                    )
+                elif qualified_for_s:
+                    errors.append(
+                        f"Session {s.id} cannot be scheduled: no valid timeslot/resource combination satisfies all teacher leave, availability, and constraint rules."
+                    )
 
         if errors or has_empty_candidates:
             return {
@@ -737,10 +817,12 @@ class TimetableSolver:
                 TeacherLeave.objects.filter(teacher=t_profile, status=TeacherLeave.Status.APPROVED)
             )
 
-            leave_days = set()
-            for l in leaves:
-                # If leave covers specific dates, map to days of week if applicable or record directly
-                pass
+            leave_days = extract_leave_days(
+                leaves,
+                effective_start_date=config.effective_start_date if config else None,
+                effective_end_date=config.effective_end_date if config else None,
+                academic_year=semester.academic_year,
+            )
 
             teachers_data.append(
                 {
