@@ -255,14 +255,34 @@ class TimetableGenerationService:
                 }
             )
 
-        divisions_data = [
-            {
-                "id": str(d.id),
-                "name": d.name,
-                "batch_ids": [str(b.id) for b in d.batches.all()],
-            }
-            for d in divisions
-        ]
+        from accounts.models import StudentProfile
+
+        divisions_data = []
+        for d in divisions:
+            batches = list(d.batches.all())
+            div_student_count = StudentProfile.objects.filter(
+                division=d,
+                status=StudentProfile.Status.ACTIVE,
+                user__is_active=True,
+            ).count()
+            divisions_data.append(
+                {
+                    "id": str(d.id),
+                    "name": d.name,
+                    "capacity": d.capacity,
+                    "student_count": div_student_count,
+                    "batch_ids": [str(b.id) for b in batches],
+                    "batch_capacities": {str(b.id): b.capacity for b in batches},
+                    "batch_student_counts": {
+                        str(b.id): StudentProfile.objects.filter(
+                            batch=b,
+                            status=StudentProfile.Status.ACTIVE,
+                            user__is_active=True,
+                        ).count()
+                        for b in batches
+                    },
+                }
+            )
 
         # 8. Build Solver Input & Execute Solver
         solver_input = {
@@ -356,4 +376,6 @@ class TimetableGenerationService:
             }
             if "objective_value" in solver_result:
                 res["objective_value"] = solver_result["objective_value"]
+            if "quality_breakdown" in solver_result:
+                res["quality_breakdown"] = solver_result["quality_breakdown"]
             return res
