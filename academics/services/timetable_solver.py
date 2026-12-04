@@ -324,10 +324,35 @@ class TimetableSolver:
         # -------------------------------------------------------------
         model = cp_model.CpModel()
 
-        # Variable map: session_id -> list of (var, timeslot, teacher_id, room_id)
-        session_var_map: Dict[str, List[Tuple[Any, TimeSlot, str, str]]] = {
+        # Variable map: session_id -> list of (var, block_slots, teacher_id, room_id)
+        session_var_map: Dict[str, List[Tuple[Any, List[TimeSlot], str, str]]] = {
             s.id: [] for s in sessions
         }
+
+        # Organize timeslots by day in chronological order for contiguous block lookup
+        slots_by_day_ordered: Dict[str, List[TimeSlot]] = {}
+        for slot in self.time_slots:
+            slots_by_day_ordered.setdefault(slot.day, []).append(slot)
+        for d in slots_by_day_ordered:
+            slots_by_day_ordered[d].sort(key=lambda sl: sl.start_time)
+
+        # Map starting slot_index -> contiguous block of length d_slots (same day, end_time == next.start_time)
+        def _get_contiguous_blocks(d_slots: int) -> List[List[TimeSlot]]:
+            if d_slots <= 1:
+                return [[sl] for sl in self.time_slots]
+            blocks: List[List[TimeSlot]] = []
+            for day_slots in slots_by_day_ordered.values():
+                if len(day_slots) < d_slots:
+                    continue
+                for idx in range(len(day_slots) - d_slots + 1):
+                    candidate_block = day_slots[idx : idx + d_slots]
+                    is_contiguous = all(
+                        candidate_block[k].end_time == candidate_block[k + 1].start_time
+                        for k in range(d_slots - 1)
+                    )
+                    if is_contiguous:
+                        blocks.append(candidate_block)
+            return blocks
 
         # Track usage per resource and timeslot
         teacher_slot_vars: Dict[Tuple[str, int], List[Any]] = {}
@@ -377,66 +402,80 @@ class TimetableSolver:
                 conflicts.append(f"RESOURCE_UNAVAILABLE: {err_msg}")
                 continue
 
-            # 3. Create decision variables for valid combinations
-            for slot in self.time_slots:
-                # Check division / subject hard restrictions (Phase 9C)
-                if constraint_map.is_assignment_banned(
-                    teacher_id=None,
-                    subject_id=s.subject_id,
-                    division_id=s.division_id,
-                    day=slot.day,
-                    slot_start=slot.start_time,
-                    slot_end=slot.end_time,
+            # 3. Create decision variables for valid contiguous slot blocks
+            d_slots = max(1, s.duration_slots)
+            candidate_blocks = _get_contiguous_blocks(d_slots)
+            for block_slots in candidate_blocks:
+                start_slot = block_slots[0]
+
+                # Check division / subject hard restrictions across every slot in the block
+                if any(
+                    constraint_map.is_assignment_banned(
+                        teacher_id=None,
+                        subject_id=s.subject_id,
+                        division_id=s.division_id,
+                        day=b_slot.day,
+                        slot_start=b_slot.start_time,
+                        slot_end=b_slot.end_time,
+                    )
+                    for b_slot in block_slots
                 ):
                     continue
 
                 for teacher in candidate_teachers:
-                    # Teacher Leave Check
-                    if slot.day in teacher.leave_days:
+                    # Teacher Leave Check across every slot in the block
+                    if any(b_slot.day in teacher.leave_days for b_slot in block_slots):
                         continue
 
-                    # Teacher Availability Check (slot within unavailable range)
+                    # Teacher Availability Check across every slot in the block
                     is_unavailable = False
-                    for u_day, u_start, u_end in teacher.unavailable_slots:
-                        if slot.day == u_day:
-                            if not (slot.end_time <= u_start or slot.start_time >= u_end):
-                                is_unavailable = True
-                                break
+                    for b_slot in block_slots:
+                        for u_day, u_start, u_end in teacher.unavailable_slots:
+                            if b_slot.day == u_day:
+                                if not (b_slot.end_time <= u_start or b_slot.start_time >= u_end):
+                                    is_unavailable = True
+                                    break
+                        if is_unavailable:
+                            break
                     if is_unavailable:
                         continue
 
-                    # Teacher Hard Natural-Language Constraints Check (Phase 9C)
-                    if constraint_map.is_assignment_banned(
-                        teacher_id=teacher.id,
-                        subject_id=s.subject_id,
-                        division_id=s.division_id,
-                        day=slot.day,
-                        slot_start=slot.start_time,
-                        slot_end=slot.end_time,
+                    # Teacher Hard Natural-Language Constraints Check across every slot in the block
+                    if any(
+                        constraint_map.is_assignment_banned(
+                            teacher_id=teacher.id,
+                            subject_id=s.subject_id,
+                            division_id=s.division_id,
+                            day=b_slot.day,
+                            slot_start=b_slot.start_time,
+                            slot_end=b_slot.end_time,
+                        )
+                        for b_slot in block_slots
                     ):
                         continue
 
                     for room in candidate_rooms:
-                        var_name = f"x_{s.id}_{slot.slot_index}_{teacher.id[:8]}_{room.id[:8]}"
+                        var_name = f"x_{s.id}_{start_slot.slot_index}_{teacher.id[:8]}_{room.id[:8]}"
                         x_var = model.NewBoolVar(var_name)
 
-                        session_var_map[s.id].append((x_var, slot, teacher.id, room.id))
+                        session_var_map[s.id].append((x_var, block_slots, teacher.id, room.id))
 
-                        # Record for teacher overlap
-                        teacher_key = (teacher.id, slot.slot_index)
-                        teacher_slot_vars.setdefault(teacher_key, []).append(x_var)
+                        for b_slot in block_slots:
+                            # Record for teacher overlap on every slot in the block
+                            teacher_key = (teacher.id, b_slot.slot_index)
+                            teacher_slot_vars.setdefault(teacher_key, []).append(x_var)
 
-                        # Record for room overlap
-                        room_key = (room.id, slot.slot_index)
-                        room_slot_vars.setdefault(room_key, []).append(x_var)
+                            # Record for room overlap on every slot in the block
+                            room_key = (room.id, b_slot.slot_index)
+                            room_slot_vars.setdefault(room_key, []).append(x_var)
 
-                        # Record for division/batch overlap
-                        if s.batch_id:
-                            batch_key = (s.batch_id, slot.slot_index)
-                            batch_slot_vars.setdefault(batch_key, []).append(x_var)
-                        else:
-                            div_key = (s.division_id, slot.slot_index)
-                            division_slot_vars.setdefault(div_key, []).append(x_var)
+                            # Record for division/batch overlap on every slot in the block
+                            if s.batch_id:
+                                batch_key = (s.batch_id, b_slot.slot_index)
+                                batch_slot_vars.setdefault(batch_key, []).append(x_var)
+                            else:
+                                div_key = (s.division_id, b_slot.slot_index)
+                                division_slot_vars.setdefault(div_key, []).append(x_var)
 
 
         # If any session has 0 candidate variables, the model is immediately infeasible
@@ -450,7 +489,12 @@ class TimetableSolver:
                     if (not s.allowed_teacher_ids or t.id in s.allowed_teacher_ids)
                     and s.subject_id in t.qualified_subject_ids
                 ]
-                if qualified_for_s and all(
+                if s.duration_slots > 1 and not _get_contiguous_blocks(s.duration_slots):
+                    errors.append(
+                        f"Session {s.id} requires {s.duration_slots} consecutive periods, "
+                        f"but no day has {s.duration_slots} contiguous timeslots available."
+                    )
+                elif qualified_for_s and all(
                     all(slot.day in t.leave_days for slot in self.time_slots)
                     for t in qualified_for_s
                 ):
@@ -459,7 +503,7 @@ class TimetableSolver:
                     )
                 elif qualified_for_s:
                     errors.append(
-                        f"Session {s.id} cannot be scheduled: no valid timeslot/resource combination satisfies all teacher leave, availability, and constraint rules."
+                        f"Session {s.id} cannot be scheduled: no valid timeslot/resource combination satisfies all teacher leave, availability, duration, and constraint rules."
                     )
 
         if errors or has_empty_candidates:
@@ -534,8 +578,8 @@ class TimetableSolver:
                             day_slot_indices = {sl.slot_index for sl in day_slots}
                             day_vars = []
                             for s in s_list:
-                                for x_var, slot, _, _ in session_var_map[s.id]:
-                                    if slot.slot_index in day_slot_indices:
+                                for x_var, block_slots, _, _ in session_var_map[s.id]:
+                                    if block_slots[0].slot_index in day_slot_indices:
                                         day_vars.append(x_var)
 
                             if len(day_vars) > 1:
@@ -558,8 +602,16 @@ class TimetableSolver:
                                 slot_k = day_slots[k]
                                 slot_k1 = day_slots[k + 1]
                                 if slot_k.end_time == slot_k1.start_time:
-                                    vars_k = [x for s in s_list for x, sl, _, _ in session_var_map[s.id] if sl.slot_index == slot_k.slot_index]
-                                    vars_k1 = [x for s in s_list for x, sl, _, _ in session_var_map[s.id] if sl.slot_index == slot_k1.slot_index]
+                                    vars_k = [
+                                        x for s in s_list
+                                        for x, block_slots, _, _ in session_var_map[s.id]
+                                        if any(sl.slot_index == slot_k.slot_index for sl in block_slots)
+                                    ]
+                                    vars_k1 = [
+                                        x for s in s_list
+                                        for x, block_slots, _, _ in session_var_map[s.id]
+                                        if any(sl.slot_index == slot_k1.slot_index for sl in block_slots)
+                                    ]
                                     if vars_k and vars_k1:
                                         is_consec = model.NewBoolVar(f"consec_subj_{d_id[:8]}_{subj_id[:8]}_{day}_{k}")
                                         model.Add(sum(vars_k) + sum(vars_k1) <= 1 + is_consec)
@@ -668,18 +720,18 @@ class TimetableSolver:
                         if not match_session:
                             continue
 
-                        for x_var, slot, t_id, r_id in session_var_map[s.id]:
+                        for x_var, block_slots, t_id, r_id in session_var_map[s.id]:
                             if pref.constraint_type in ("TEACHER_TIME_RESTRICTION", "TEACHER_DAY_RESTRICTION"):
                                 if pref.target_id and t_id != pref.target_id:
                                     continue
 
                             in_preferred = True
-                            if pref.preferred_day and slot.day != pref.preferred_day:
+                            if pref.preferred_day and block_slots[0].day != pref.preferred_day:
                                 in_preferred = False
 
                             if pref.preferred_start_time and pref.preferred_end_time:
-                                n_slot_start = _normalize_time_str(slot.start_time)
-                                n_slot_end = _normalize_time_str(slot.end_time)
+                                n_slot_start = _normalize_time_str(block_slots[0].start_time)
+                                n_slot_end = _normalize_time_str(block_slots[-1].end_time)
                                 n_pref_start = _normalize_time_str(pref.preferred_start_time)
                                 n_pref_end = _normalize_time_str(pref.preferred_end_time)
                                 if not (n_slot_start >= n_pref_start and n_slot_end <= n_pref_end):
@@ -714,7 +766,7 @@ class TimetableSolver:
         if solver_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
             assignments = []
             for s in sessions:
-                for x_var, slot, teacher_id, room_id in session_var_map[s.id]:
+                for x_var, block_slots, teacher_id, room_id in session_var_map[s.id]:
                     if solver.Value(x_var) == 1:
                         room_info = rooms_by_id[room_id]
                         assignments.append(
@@ -727,9 +779,10 @@ class TimetableSolver:
                                 "room_id": room_id,
                                 "classroom_id": room_id if room_info.room_type == "CLASSROOM" else None,
                                 "laboratory_id": room_id if room_info.room_type == "LABORATORY" else None,
-                                "day": slot.day,
-                                "start_time": slot.start_time,
-                                "end_time": slot.end_time,
+                                "day": block_slots[0].day,
+                                "start_time": block_slots[0].start_time,
+                                "end_time": block_slots[-1].end_time,
+                                "duration_slots": len(block_slots),
                                 "session_type": s.session_type,
                             }
                         )

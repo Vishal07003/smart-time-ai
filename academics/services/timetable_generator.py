@@ -5,6 +5,7 @@ and atomic timetable persistence with conflict checking.
 """
 
 from datetime import date
+import math
 from typing import Any, Dict, List, Optional
 from django.db import models, transaction
 from django.db.models import Max
@@ -148,6 +149,11 @@ class TimetableGenerationService:
 
                 # Expand Practicals (1 requirement per weekly practical per batch, or per division if no batches)
                 if weekly_practicals > 0:
+                    slot_dur = max(1, self.config.slot_duration_minutes)
+                    prac_duration_slots = max(
+                        1,
+                        math.ceil((subj.duration_minutes or slot_dur) / slot_dur),
+                    )
                     if batches:
                         for batch in batches:
                             for j in range(1, weekly_practicals + 1):
@@ -158,7 +164,7 @@ class TimetableGenerationService:
                                         "division_id": str(div.id),
                                         "batch_id": str(batch.id),
                                         "session_type": "PRACTICAL",
-                                        "duration_slots": 1,
+                                        "duration_slots": prac_duration_slots,
                                     }
                                 )
                     else:
@@ -170,7 +176,7 @@ class TimetableGenerationService:
                                     "division_id": str(div.id),
                                     "batch_id": None,
                                     "session_type": "PRACTICAL",
-                                    "duration_slots": 1,
+                                    "duration_slots": prac_duration_slots,
                                 }
                             )
 
