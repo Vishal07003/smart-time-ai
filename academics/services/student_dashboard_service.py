@@ -22,6 +22,7 @@ from academics.models import (
     Semester,
     SlotReschedule,
     Subject,
+    TeacherSubstitution,
     Timetable,
     TimetableChangeLog,
     TimetableSlot,
@@ -46,10 +47,16 @@ class StudentDashboardService:
     ]
 
     @classmethod
-    def format_slot(cls, slot: TimetableSlot) -> Dict[str, Any]:
+    def format_slot(
+        cls,
+        slot: TimetableSlot,
+        active_substitution: Optional[TeacherSubstitution] = None,
+    ) -> Dict[str, Any]:
         """
         Formats a TimetableSlot instance into a clean, student-facing structured dictionary.
         Does not expose private teacher fields (e.g. phone, email).
+        When an active CONFIRMED TeacherSubstitution is provided, displays the substitute
+        teacher as `teacher_name` while preserving `original_teacher_name`.
         """
         subject_dict = None
         if slot.subject:
@@ -62,6 +69,20 @@ class StudentDashboardService:
         teacher_name = None
         if slot.teacher and slot.teacher.user:
             teacher_name = slot.teacher.user.get_full_name() or slot.teacher.user.username
+
+        original_teacher_name = teacher_name
+        is_substituted = False
+        if (
+            active_substitution
+            and active_substitution.status == TeacherSubstitution.Status.CONFIRMED
+            and active_substitution.substitute_teacher
+            and active_substitution.substitute_teacher.user
+        ):
+            teacher_name = (
+                active_substitution.substitute_teacher.user.get_full_name()
+                or active_substitution.substitute_teacher.user.username
+            )
+            is_substituted = True
 
         division_dict = None
         if slot.division:
@@ -113,6 +134,8 @@ class StudentDashboardService:
             "status": slot.status,
             "subject": subject_dict,
             "teacher_name": teacher_name,
+            "original_teacher_name": original_teacher_name,
+            "is_substituted": is_substituted,
             "division": division_dict,
             "batch": batch_dict,
             "classroom": classroom_dict,
@@ -173,14 +196,54 @@ class StudentDashboardService:
         else:
             today_slots_qs = TimetableSlot.objects.none()
 
+        today_slots = list(today_slots_qs)
+
+        # 2. WEEKLY TIMETABLE FOR AUTHENTICATED STUDENT
+        if division:
+            weekly_slots_qs = (
+                TimetableSlot.objects.filter(
+                    timetable__status=Timetable.Status.PUBLISHED,
+                    division=division,
+                )
+                .filter(batch_filter)
+                .exclude(status=TimetableSlot.Status.CANCELLED)
+                .select_related(
+                    "timetable",
+                    "timetable__semester",
+                    "subject",
+                    "teacher",
+                    "teacher__user",
+                    "division",
+                    "batch",
+                    "classroom",
+                    "laboratory",
+                )
+            )
+            weekly_slots = list(weekly_slots_qs)
+        else:
+            weekly_slots = []
+
+        # Fetch active CONFIRMED substitutions for all relevant slots in one query
+        all_slot_ids = {s.id for s in today_slots} | {s.id for s in weekly_slots}
+        active_subs_by_slot_id: Dict[Any, TeacherSubstitution] = {}
+        if all_slot_ids:
+            for sub in (
+                TeacherSubstitution.objects.filter(
+                    timetable_slot_id__in=all_slot_ids,
+                    status=TeacherSubstitution.Status.CONFIRMED,
+                )
+                .select_related("substitute_teacher", "substitute_teacher__user")
+            ):
+                active_subs_by_slot_id[sub.timetable_slot_id] = sub
+
         all_today_classes: List[Dict[str, Any]] = []
         current_classes: List[Dict[str, Any]] = []
         upcoming_classes: List[Dict[str, Any]] = []
         completed_classes: List[Dict[str, Any]] = []
         today_rescheduled_count = 0
 
-        for slot in today_slots_qs:
-            slot_repr = cls.format_slot(slot)
+        for slot in today_slots:
+            slot_repr = cls.format_slot(slot, active_substitution=active_subs_by_slot_id.get(slot.id))
             all_today_classes.append(slot_repr)
 
             if slot.status == TimetableSlot.Status.RESCHEDULED:
@@ -206,29 +269,12 @@ class StudentDashboardService:
             "completed": completed_classes,
         }
 
-        # 2. WEEKLY TIMETABLE FOR AUTHENTICATED STUDENT
         if division:
-            weekly_slots_qs = (
-                TimetableSlot.objects.filter(
-                    timetable__status=Timetable.Status.PUBLISHED,
-                    division=division,
-                )
-                .filter(batch_filter)
-                .exclude(status=TimetableSlot.Status.CANCELLED)
-                .select_related(
-                    "timetable",
-                    "timetable__semester",
-                    "subject",
-                    "teacher",
-                    "teacher__user",
-                    "division",
-                    "batch",
-                    "classroom",
-                    "laboratory",
-                )
-            )
             day_index_map = {d: i for i, d in enumerate(cls.DAYS_ORDER)}
-            weekly_slots_list = [cls.format_slot(s) for s in weekly_slots_qs]
+            weekly_slots_list = [
+                cls.format_slot(s, active_substitution=active_subs_by_slot_id.get(s.id))
+                for s in weekly_slots
+            ]
             weekly_slots_list.sort(
                 key=lambda s: (day_index_map.get(s["day"], 99), s["start_time"])
             )
