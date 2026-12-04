@@ -47,7 +47,39 @@ class ReschedulingSuggestionService:
         "THURSDAY",
         "FRIDAY",
         "SATURDAY",
+        "SUNDAY",
     ]
+
+    @classmethod
+    def _minutes_between(cls, start_t: time, end_t: time) -> int:
+        return int(
+            (datetime.combine(datetime.today(), end_t) - datetime.combine(datetime.today(), start_t)).total_seconds() // 60
+        )
+
+    @classmethod
+    def get_working_days_for_timetable(
+        cls,
+        timetable: Timetable,
+        fallback_day: Optional[str] = None,
+        config: Optional[Any] = None,
+    ) -> List[str]:
+        """
+        Derives working days from SolverConfig if provided, otherwise from the
+        distinct non-cancelled slot days in the timetable.
+        """
+        if config and getattr(config, "days", None):
+            return [d.upper() for d in config.days]
+
+        existing_days = set(
+            TimetableSlot.objects.filter(timetable=timetable)
+            .exclude(status=TimetableSlot.Status.CANCELLED)
+            .values_list("day", flat=True)
+            .distinct()
+        )
+        if len(existing_days) <= 1:
+            return cls.DAYS_ORDER[:-1]
+
+        return [d for d in cls.DAYS_ORDER if d in existing_days]
 
     @classmethod
     def get_time_slots_for_timetable(
@@ -56,39 +88,70 @@ class ReschedulingSuggestionService:
         default_start: time,
         default_end: time,
         required_minutes: Optional[int] = None,
+        config: Optional[Any] = None,
     ) -> List[Tuple[time, time]]:
         """
-        Retrieves candidate time slot intervals matching the required session duration.
-        For multi-hour practicals, generates contiguous intervals of `required_minutes`
-        across 09:00-17:00 so practical blocks are never silently shortened.
+        Derives candidate time slot intervals from SolverConfig (if provided) or
+        from the timetable's existing slot boundaries (respecting 45/50/60-min periods,
+        custom college timings, and break gaps).
         """
-        orig_minutes = int(
-            (datetime.combine(datetime.today(), default_end) - datetime.combine(datetime.today(), default_start)).total_seconds() // 60
-        )
+        orig_minutes = cls._minutes_between(default_start, default_end)
         target_minutes = max(orig_minutes, required_minutes or orig_minutes)
 
-        time_pairs: Set[Tuple[time, time]] = set()
-        if orig_minutes >= target_minutes:
-            time_pairs.add((default_start, default_end))
+        base_intervals: Set[Tuple[time, time]] = set()
+        if config and getattr(config, "daily_start_time", None) and getattr(config, "daily_end_time", None):
+            s_fmt = "%H:%M:%S" if len(config.daily_start_time) == 8 else "%H:%M"
+            e_fmt = "%H:%M:%S" if len(config.daily_end_time) == 8 else "%H:%M"
+            c_start = datetime.strptime(config.daily_start_time, s_fmt)
+            c_end = datetime.strptime(config.daily_end_time, e_fmt)
+            step = timedelta(minutes=max(1, int(getattr(config, "slot_duration_minutes", 60))))
+            curr = c_start
+            while curr + step <= c_end:
+                base_intervals.add((curr.time(), (curr + step).time()))
+                curr += step
+        else:
+            existing_pairs = (
+                TimetableSlot.objects.filter(timetable=timetable)
+                .exclude(status=TimetableSlot.Status.CANCELLED)
+                .values_list("start_time", "end_time")
+                .distinct()
+            )
+            for s_t, e_t in existing_pairs:
+                base_intervals.add((s_t, e_t))
+            base_intervals.add((default_start, default_end))
+            # Safe fallback when timetable has only a single slot and no SolverConfig
+            if len(base_intervals) <= 1:
+                step = timedelta(minutes=max(1, orig_minutes))
+                curr = datetime.combine(datetime.today(), time(9, 0))
+                day_end = datetime.combine(datetime.today(), time(17, 0))
+                while curr + step <= day_end:
+                    base_intervals.add((curr.time(), (curr + step).time()))
+                    curr += step
 
-        existing_slots = (
-            TimetableSlot.objects.filter(timetable=timetable)
-            .values_list("start_time", "end_time")
-            .distinct()
-        )
-        for s_t, e_t in existing_slots:
-            dur = int((datetime.combine(datetime.today(), e_t) - datetime.combine(datetime.today(), s_t)).total_seconds() // 60)
-            if dur >= target_minutes:
+        ordered_base = sorted(list(base_intervals), key=lambda x: (x[0], x[1]))
+        time_pairs: Set[Tuple[time, time]] = set()
+
+        # Include any single existing/configured interval that already meets target_minutes
+        for s_t, e_t in ordered_base:
+            if cls._minutes_between(s_t, e_t) == target_minutes:
                 time_pairs.add((s_t, e_t))
 
-        # Build contiguous intervals of target_minutes across 09:00 - 17:00 in 60-min steps
-        step = timedelta(minutes=60)
-        dur_td = timedelta(minutes=target_minutes)
-        curr = datetime.combine(datetime.today(), time(9, 0))
-        day_end = datetime.combine(datetime.today(), time(17, 0))
-        while curr + dur_td <= day_end:
-            time_pairs.add((curr.time(), (curr + dur_td).time()))
-            curr += step
+        # For multi-period blocks (e.g. 2-period practical), combine contiguous base intervals
+        # without crossing break gaps (slot[k].end_time == slot[k+1].start_time).
+        for i in range(len(ordered_base)):
+            block_start, block_end = ordered_base[i]
+            if cls._minutes_between(block_start, block_end) >= target_minutes:
+                time_pairs.add((block_start, block_end))
+                continue
+            curr_end = block_end
+            for j in range(i + 1, len(ordered_base)):
+                next_start, next_end = ordered_base[j]
+                if next_start != curr_end:
+                    break  # Break gap — do not span across breaks
+                curr_end = next_end
+                if cls._minutes_between(block_start, curr_end) >= target_minutes:
+                    time_pairs.add((block_start, curr_end))
+                    break
 
         return sorted(list(time_pairs), key=lambda x: (x[0], x[1]))
 
@@ -260,7 +323,7 @@ class ReschedulingSuggestionService:
         return True
 
     @classmethod
-    def get_suggestions_for_slot(cls, slot_id: Any) -> Dict[str, Any]:
+    def get_suggestions_for_slot(cls, slot_id: Any, config: Optional[Any] = None) -> Dict[str, Any]:
         """
         Generates deterministic, ranked rescheduling suggestions for an affected published TimetableSlot.
         """
@@ -307,14 +370,15 @@ class ReschedulingSuggestionService:
             .distinct()
         )
 
-        # 2. Time intervals to test (preserving practical duration)
+        # 2. Working days & time intervals derived from timetable/config (preserving practical duration)
+        working_days = cls.get_working_days_for_timetable(slot.timetable, fallback_day=orig_day, config=config)
         req_minutes = (
             subject.duration_minutes
             if session_type == TimetableSlot.SessionType.PRACTICAL and subject and subject.duration_minutes
             else None
         )
         time_intervals = cls.get_time_slots_for_timetable(
-            slot.timetable, orig_start, orig_end, required_minutes=req_minutes
+            slot.timetable, orig_start, orig_end, required_minutes=req_minutes, config=config
         )
 
         # 3. Candidate Rooms
@@ -438,8 +502,8 @@ class ReschedulingSuggestionService:
                             ],
                         )
 
-        # Priority 3 & 4 & 5: Alternative Time slots across the week
-        for day in cls.DAYS_ORDER:
+        # Priority 3 & 4 & 5: Alternative Time slots across the timetable's working days
+        for day in working_days:
             for start_t, end_t in time_intervals:
                 is_orig_time = (day == orig_day and start_t == orig_start and end_t == orig_end)
                 if is_orig_time:
@@ -544,7 +608,7 @@ class ReschedulingSuggestionService:
             )
         )
 
-        return {
+        res_payload: Dict[str, Any] = {
             "slot_id": str(slot.id),
             "original": {
                 "teacher_id": str(absent_teacher.id),
@@ -561,6 +625,11 @@ class ReschedulingSuggestionService:
             },
             "suggestions": suggestions,
         }
+        if not suggestions:
+            res_payload["message"] = (
+                "No conflict-free rescheduling alternatives found matching the timetable's schedule structure."
+            )
+        return res_payload
 
     @classmethod
     @transaction.atomic
