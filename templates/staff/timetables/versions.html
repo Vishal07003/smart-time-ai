@@ -1,0 +1,97 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Version History | {{ timetable.semester }} | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Timetable Version History{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto w-full space-y-6">
+    <!-- Breadcrumb -->
+    <div class="flex items-center gap-2 text-xs text-slate-500">
+        <a href="{% url 'staff:timetables' %}" class="hover:text-indigo-600 transition">Timetables</a>
+        <span>&bull;</span>
+        <a href="{% url 'staff:timetable_detail' id=timetable.id %}" class="hover:text-indigo-600 transition">{{ timetable.semester }} v{{ timetable.version }}</a>
+        <span>&bull;</span>
+        <span class="text-slate-800 font-semibold">Version History</span>
+    </div>
+
+    <!-- Header Card -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h2 class="text-lg font-bold text-slate-900 tracking-tight">
+                {{ timetable.semester.program.name }} &bull; Semester {{ timetable.semester.number }}
+            </h2>
+            <p class="text-xs text-slate-500 mt-1">
+                Academic Year {{ timetable.academic_year }} &bull; Showing all historical and active drafts/versions
+            </p>
+        </div>
+        <a href="{% url 'staff:timetable_detail' id=timetable.id %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
+            Back to Grid
+        </a>
+    </div>
+
+    <!-- Versions Table -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        <table class="w-full text-left text-xs text-slate-600 border-collapse">
+            <thead>
+                <tr class="border-b border-slate-100 bg-slate-50/75 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <th class="px-5 py-3">Version</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3">Scheduled Slots</th>
+                    <th class="px-4 py-3">Created Date</th>
+                    <th class="px-4 py-3">Published At</th>
+                    <th class="px-5 py-3 text-right">Action</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                {% for v in versions %}
+                    <tr class="hover:bg-slate-50/60 transition {% if v.id == timetable.id %}bg-indigo-50/30{% endif %}">
+                        <td class="px-5 py-4">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                    v{{ v.version }}
+                                </span>
+                                {% if v.id == timetable.id %}
+                                    <span class="text-[10px] font-semibold text-indigo-600 bg-indigo-100/70 px-1.5 py-0.5 rounded">Current</span>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td class="px-4 py-4">
+                            {% if v.status == "PUBLISHED" %}
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    PUBLISHED
+                                </span>
+                            {% elif v.status == "ARCHIVED" %}
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                                    ARCHIVED
+                                </span>
+                            {% elif v.status == "GENERATED" %}
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                    GENERATED
+                                </span>
+                            {% else %}
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                    {{ v.status }}
+                                </span>
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-4 font-semibold text-slate-800">
+                            {{ v.slots.count }} slots
+                        </td>
+                        <td class="px-4 py-4 text-slate-500 text-[11px]">
+                            {{ v.created_at|date:"M d, Y H:i" }}
+                        </td>
+                        <td class="px-4 py-4 text-slate-500 text-[11px]">
+                            {{ v.published_at|date:"M d, Y H:i"|default:"—" }}
+                        </td>
+                        <td class="px-5 py-4 text-right">
+                            <a href="{% url 'staff:timetable_detail' id=v.id %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">
+                                View Grid
+                            </a>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
