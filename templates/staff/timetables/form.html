@@ -1,0 +1,82 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Create Timetable | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Create Timetable Container{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto w-full space-y-6">
+    <!-- Breadcrumb & Header -->
+    <div class="flex items-center gap-2 text-xs text-slate-500">
+        <a href="{% url 'staff:timetables' %}" class="hover:text-indigo-600 transition">Timetables</a>
+        <span>&bull;</span>
+        <span class="text-slate-800 font-semibold">New Timetable</span>
+    </div>
+
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-6 sm:p-8 shadow-xs">
+        <div class="mb-6 pb-6 border-b border-slate-100">
+            <h2 class="text-lg font-bold text-slate-900 tracking-tight">Create Academic Timetable</h2>
+            <p class="text-xs text-slate-500 mt-1">
+                Select an existing Semester and enter the Academic Year. The system will automatically allocate the next incremental version number.
+            </p>
+        </div>
+
+        <form method="post" class="space-y-5">
+            {% csrf_token %}
+
+            {% if form.non_field_errors %}
+                <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-1">
+                    {% for error in form.non_field_errors %}
+                        <p>{{ error }}</p>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <!-- Semester Selection -->
+            <div>
+                <label for="{{ form.semester.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Academic Semester <span class="text-red-500">*</span>
+                </label>
+                {{ form.semester }}
+                <p class="text-[11px] text-slate-400 mt-1">Select the target program and semester.</p>
+                {% if form.semester.errors %}
+                    <p class="text-xs text-red-600 mt-1">{{ form.semester.errors.0 }}</p>
+                {% endif %}
+            </div>
+
+            <!-- Academic Year -->
+            <div>
+                <label for="{{ form.academic_year.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Academic Year <span class="text-red-500">*</span>
+                </label>
+                {{ form.academic_year }}
+                <p class="text-[11px] text-slate-400 mt-1">Format: YYYY-YYYY (e.g. 2025-2026)</p>
+                {% if form.academic_year.errors %}
+                    <p class="text-xs text-red-600 mt-1">{{ form.academic_year.errors.0 }}</p>
+                {% endif %}
+            </div>
+
+            <!-- Status -->
+            <div>
+                <label for="{{ form.status.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Initial Status
+                </label>
+                {{ form.status }}
+                <p class="text-[11px] text-slate-400 mt-1">Timetables start as DRAFT until generated or reviewed.</p>
+                {% if form.status.errors %}
+                    <p class="text-xs text-red-600 mt-1">{{ form.status.errors.0 }}</p>
+                {% endif %}
+            </div>
+
+            <!-- Submit / Actions -->
+            <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+                <a href="{% url 'staff:timetables' %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition">
+                    Cancel
+                </a>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+                    Create Timetable
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
