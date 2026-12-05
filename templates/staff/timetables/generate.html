@@ -1,0 +1,317 @@
+{% extends "staff/base.html" %}
+
+{% block title %}AI Timetable Generation Configuration | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}AI Timetable Generation Engine{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto w-full space-y-6">
+    <!-- Breadcrumb & Header -->
+    <div class="flex items-center gap-2 text-xs text-slate-500">
+        <a href="{% url 'staff:timetables' %}" class="hover:text-indigo-600 transition">Timetables</a>
+        <span>&bull;</span>
+        <span class="text-slate-800 font-semibold">AI Generation Configuration</span>
+    </div>
+
+    <!-- Main Card -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-6 sm:p-8 shadow-xs space-y-8">
+        <!-- Card Header -->
+        <div class="pb-6 border-b border-slate-100 flex items-start gap-4">
+            <div class="h-12 w-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                </svg>
+            </div>
+            <div>
+                <h2 class="text-lg font-bold text-slate-900 tracking-tight">AI Constraint Schedule Solver & Configuration</h2>
+                <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Configure academic context, daily timing, and natural language preferences before triggering OR-Tools CP-SAT. Review interpreted constraints to ensure the AI understood your requirements accurately.
+                </p>
+            </div>
+        </div>
+
+        {% if generation_failed %}
+            <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-2">
+                <div class="font-bold flex items-center gap-2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                    <span>Generation Failed / Infeasible</span>
+                </div>
+                <ul class="list-disc list-inside space-y-1 pl-1">
+                    {% for err in errors %}
+                        <li>{{ err }}</li>
+                    {% endfor %}
+                    {% for c in conflicts %}
+                        <li>{{ c }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
+        {% if parse_errors %}
+            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-2">
+                <div class="font-bold flex items-center gap-2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                    <span>Requirement Clarification Needed</span>
+                </div>
+                <ul class="list-disc list-inside space-y-1 pl-1">
+                    {% for p_err in parse_errors %}
+                        <li>{{ p_err }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% endif %}
+
+        <form method="post" id="generateForm" class="space-y-8">
+            {% csrf_token %}
+
+            <!-- SECTION 1: Academic Context -->
+            <div class="space-y-4">
+                <div class="flex items-center gap-2 pb-2 border-b border-slate-100">
+                    <span class="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">1</span>
+                    <h3 class="text-sm font-bold text-slate-800 tracking-tight">Academic Context</h3>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <!-- Semester -->
+                    <div>
+                        <label for="{{ form.semester.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Academic Semester <span class="text-red-500">*</span>
+                        </label>
+                        {{ form.semester }}
+                        {% if form.semester.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.semester.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+
+                    <!-- Academic Year -->
+                    <div>
+                        <label for="{{ form.academic_year.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Academic Year <span class="text-red-500">*</span>
+                        </label>
+                        {{ form.academic_year }}
+                        {% if form.academic_year.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.academic_year.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+
+                    <!-- Division Scope (Optional) -->
+                    <div>
+                        <label for="{{ form.division.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Division Scope (Optional)
+                        </label>
+                        {{ form.division }}
+                        <p class="text-[11px] text-slate-400 mt-1">Leave empty to generate for all divisions.</p>
+                        {% if form.division.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.division.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION 2: Basic Schedule Settings -->
+            <div class="space-y-4">
+                <div class="flex items-center gap-2 pb-2 border-b border-slate-100">
+                    <span class="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">2</span>
+                    <h3 class="text-sm font-bold text-slate-800 tracking-tight">Basic Schedule Settings</h3>
+                </div>
+
+                <!-- Working Days -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Working Days <span class="text-red-500">*</span>
+                    </label>
+                    <div class="flex flex-wrap gap-4 pt-1">
+                        {% for choice in form.working_days %}
+                            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer bg-slate-50 border border-slate-200/80 px-3 py-2 rounded-xl hover:bg-slate-100 transition">
+                                {{ choice.tag }}
+                                <span class="font-medium">{{ choice.choice_label }}</span>
+                            </label>
+                        {% endfor %}
+                    </div>
+                    {% if form.working_days.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.working_days.errors.0 }}</p>
+                    {% endif %}
+                </div>
+
+                <!-- Timing & Lunch Break Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-1">
+                    <div>
+                        <label for="{{ form.daily_start_time.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Daily Start Time
+                        </label>
+                        {{ form.daily_start_time }}
+                        {% if form.daily_start_time.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.daily_start_time.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div>
+                        <label for="{{ form.daily_end_time.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Daily End Time
+                        </label>
+                        {{ form.daily_end_time }}
+                        {% if form.daily_end_time.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.daily_end_time.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div>
+                        <label for="{{ form.lunch_break_start.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Lunch Break Start
+                        </label>
+                        {{ form.lunch_break_start }}
+                        {% if form.lunch_break_start.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.lunch_break_start.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div>
+                        <label for="{{ form.lunch_break_end.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Lunch Break End
+                        </label>
+                        {{ form.lunch_break_end }}
+                        {% if form.lunch_break_end.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.lunch_break_end.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION 3: Scheduling Preferences -->
+            <div class="space-y-4">
+                <div class="flex items-center gap-2 pb-2 border-b border-slate-100">
+                    <span class="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">3</span>
+                    <h3 class="text-sm font-bold text-slate-800 tracking-tight">Preferences & Optimization Weights</h3>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label for="{{ form.prefer_practicals_period.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Practical Sessions Timing
+                        </label>
+                        {{ form.prefer_practicals_period }}
+                        <p class="text-[11px] text-slate-400 mt-1">E.g., prioritize practical labs in the afternoon.</p>
+                    </div>
+
+                    <div class="space-y-3 pt-2">
+                        <label class="flex items-center gap-3 cursor-pointer">
+                            {{ form.avoid_teacher_consecutive }}
+                            <span class="text-xs font-semibold text-slate-800">Avoid teacher consecutive classes (&gt; 2 in a row)</span>
+                        </label>
+                        <label class="flex items-center gap-3 cursor-pointer">
+                            {{ form.avoid_division_gaps }}
+                            <span class="text-xs font-semibold text-slate-800">Minimize division gaps (idle periods between classes)</span>
+                        </label>
+                        <label class="flex items-center gap-3 cursor-pointer">
+                            {{ form.subject_distribution }}
+                            <span class="text-xs font-semibold text-slate-800">Optimize subject distribution across days</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SECTION 4: Natural Language Requirements -->
+            <div class="space-y-4">
+                <div class="flex items-center justify-between pb-2 border-b border-slate-100">
+                    <div class="flex items-center gap-2">
+                        <span class="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">4</span>
+                        <h3 class="text-sm font-bold text-slate-800 tracking-tight">Natural Language Requirements</h3>
+                    </div>
+                    <span class="text-[11px] font-medium text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-100">
+                        AI NLU Parser
+                    </span>
+                </div>
+
+                <div>
+                    <label for="{{ form.natural_language_requirements.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                        Specific Faculty / Subject Constraints
+                    </label>
+                    {{ form.natural_language_requirements }}
+                    <p class="text-[11px] text-slate-400 mt-1">
+                        Type natural-language rules (English or Hinglish). Example: <em>“Keep practical sessions mostly in the afternoon”</em>, <em>“Dr. Smith morning only”</em>, or <em>“Avoid Mathematics on Friday afternoon”</em>.
+                    </p>
+                </div>
+
+                <div class="flex justify-start">
+                    <button type="submit" name="action" value="parse_preview" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-300/80 transition inline-flex items-center gap-2">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                        <span>Parse & Review Understood Constraints</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- SECTION 5: Interpreted Constraints Review -->
+            {% if interpreted_constraints %}
+                <div class="space-y-3 p-5 rounded-2xl bg-indigo-50/60 border border-indigo-100">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                            <span class="flex items-center justify-center h-5 w-5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">✓</span>
+                            <h4 class="text-xs font-bold uppercase tracking-wider text-indigo-900">Interpreted Constraints ({{ interpreted_constraints|length }})</h4>
+                        </div>
+                        <span class="text-[11px] text-indigo-600 font-medium">Ready for OR-Tools Solver</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+                        {% for c in interpreted_constraints %}
+                            <div class="p-3 rounded-xl bg-white border border-indigo-100/80 shadow-2xs space-y-1">
+                                <div class="flex items-center justify-between text-xs font-bold">
+                                    <span class="text-slate-800">{{ c.constraint_type|default:"CONSTRAINT" }}</span>
+                                    {% if c.mode == "AVOID" %}
+                                        <span class="px-2 py-0.5 rounded-full bg-red-100 text-red-700 text-[10px] font-semibold">AVOID</span>
+                                    {% else %}
+                                        <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-semibold">PREFER</span>
+                                    {% endif %}
+                                </div>
+                                {% if c.raw_instruction %}
+                                    <p class="text-[11px] text-slate-500 italic">"{{ c.raw_instruction }}"</p>
+                                {% endif %}
+                                <div class="flex flex-wrap gap-1 text-[10px] text-slate-600 pt-1">
+                                    {% if c.teacher_id %}<span class="bg-slate-100 px-1.5 py-0.5 rounded">Teacher: {{ c.teacher_id|slice:":8" }}</span>{% endif %}
+                                    {% if c.subject_id %}<span class="bg-slate-100 px-1.5 py-0.5 rounded">Subject: {{ c.subject_id|slice:":8" }}</span>{% endif %}
+                                    {% if c.division_id %}<span class="bg-slate-100 px-1.5 py-0.5 rounded">Division: {{ c.division_id|slice:":8" }}</span>{% endif %}
+                                    {% if c.session_type %}<span class="bg-slate-100 px-1.5 py-0.5 rounded">Type: {{ c.session_type }}</span>{% endif %}
+                                    {% if c.day %}<span class="bg-slate-100 px-1.5 py-0.5 rounded">Day: {{ c.day }}</span>{% endif %}
+                                    {% if c.start_time and c.end_time %}<span class="bg-slate-100 px-1.5 py-0.5 rounded">Time: {{ c.start_time }} - {{ c.end_time }}</span>{% endif %}
+                                </div>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endif %}
+
+            <!-- Policy Warning -->
+            <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1.5">
+                <div class="font-bold text-slate-800 flex items-center gap-1.5">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-indigo-600"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                    <span>Safe Lifecycle Guarantee</span>
+                </div>
+                <p>
+                    Generation creates a new <strong>GENERATED</strong> draft version. An already published timetable will <strong>never</strong> be overwritten. You can review, make manual corrections, and test conflicts prior to publishing.
+                </p>
+            </div>
+
+            <!-- Progress Overlay (Hidden until submit) -->
+            <div id="genProgress" class="hidden p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-center space-y-2">
+                <div class="inline-block animate-spin h-6 w-6 border-2 border-indigo-600 border-t-transparent rounded-full"></div>
+                <p class="text-xs font-bold text-indigo-900">AI Solver in progress...</p>
+                <p class="text-[11px] text-indigo-700">Evaluating constraints, teacher availability, and classroom allocations.</p>
+            </div>
+
+            <!-- Actions -->
+            <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+                <a href="{% url 'staff:timetables' %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition">
+                    Cancel
+                </a>
+                <button type="submit" name="action" value="generate" id="submitBtn" onclick="document.getElementById('genProgress').classList.remove('hidden');" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition inline-flex items-center gap-2 cursor-pointer">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                    </svg>
+                    <span>Start AI Generation</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
