@@ -60,8 +60,19 @@
             </div>
         {% endif %}
 
-        <form method="post" id="generateForm" class="space-y-8">
+        <form method="post" id="generateForm" novalidate class="space-y-8">
             {% csrf_token %}
+
+            {% if form.errors %}
+            <div id="formErrorBanner" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+                <p class="font-bold">Please fix the following form validation errors:</p>
+                <ul class="list-disc list-inside space-y-0.5">
+                    {% for field, errs in form.errors.items %}
+                        <li><strong>{{ field }}:</strong> {{ errs|join:", " }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
 
             <!-- SECTION 1: Academic Context -->
             <div class="space-y-4">
@@ -151,6 +162,16 @@
                         {{ form.daily_end_time }}
                         {% if form.daily_end_time.errors %}
                             <p class="text-xs text-red-600 mt-1">{{ form.daily_end_time.errors.0 }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div>
+                        <label for="{{ form.slot_duration_minutes.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Slot Duration (Minutes) <span class="text-red-500">*</span>
+                        </label>
+                        {{ form.slot_duration_minutes }}
+                        {% if form.slot_duration_minutes.errors %}
+                            <p class="text-xs text-red-600 mt-1">{{ form.slot_duration_minutes.errors.0 }}</p>
                         {% endif %}
                     </div>
 
@@ -303,15 +324,116 @@
                 <a href="{% url 'staff:timetables' %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition">
                     Cancel
                 </a>
-                <button type="submit" name="action" value="generate" id="submitBtn" onclick="document.getElementById('genProgress').classList.remove('hidden');" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition inline-flex items-center gap-2 cursor-pointer">
+                <button type="submit" name="action" value="generate" id="submitBtn" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition inline-flex items-center gap-2 cursor-pointer">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M13 10V3L4 14h7v7l9-11h-7z"/>
                     </svg>
-                    <span>Start AI Generation</span>
+                    <span id="submitBtnText">Start AI Generation</span>
                 </button>
             </div>
         </form>
     </div>
+
+    {% if generated_timetable %}
+    <div id="generatedPreviewSection" class="rounded-2xl bg-white border border-slate-200/70 p-6 shadow-xs space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div>
+                <div class="flex items-center gap-2.5">
+                    <h3 class="text-base font-bold text-slate-900">Generated Timetable Preview</h3>
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {% if generated_timetable.status == 'PUBLISHED' %}bg-emerald-100 text-emerald-700{% else %}bg-amber-100 text-amber-800{% endif %}">
+                        {{ generated_timetable.status }}
+                    </span>
+                </div>
+                <p class="text-xs text-slate-500 mt-1">
+                    {{ generated_timetable.semester }} &bull; {{ generated_timetable.academic_year }} &bull;
+                    <strong>{{ total_slots }}</strong> slots
+                    {% if completeness %}&bull; Required: <strong>{{ completeness.total_required }}</strong>{% endif %}
+                    &bull; Solver: <strong>{{ solver_status }}</strong>
+                    {% if quality_score is not None %}&bull; Quality Score: <strong>{{ quality_score }}</strong>{% endif %}
+                    &bull; Conflicts: <strong>{{ conflicts|length }}</strong>
+                </p>
+                {% if completeness and not completeness.is_complete %}
+                <div class="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                    <strong>Incomplete Timetable:</strong> {{ completeness.issues|join:"; " }}
+                </div>
+                {% endif %}
+            </div>
+            <div class="flex items-center gap-2.5">
+                <a href="{% url 'staff:timetable_detail' generated_timetable.id %}" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition">
+                    Edit Timetable
+                </a>
+                <form method="post" action="{% url 'staff:timetable_publish' generated_timetable.id %}" class="inline">
+                    {% csrf_token %}
+                    <button type="submit" {% if conflicts or total_slots == 0 or completeness and not completeness.is_complete %}disabled{% endif %} class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition cursor-pointer">
+                        Publish Timetable
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {% for day, day_slots in slots_by_day.items %}
+            <div class="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3.5 space-y-2.5">
+                <h4 class="text-xs font-bold text-slate-700 uppercase tracking-wider border-b border-slate-200/70 pb-1.5">{{ day }}</h4>
+                {% if day_slots %}
+                    {% for slot in day_slots %}
+                    <div class="rounded-lg bg-white border border-slate-200/70 p-2.5 text-xs space-y-1">
+                        <div class="flex items-center justify-between font-semibold text-slate-900">
+                            <span>{{ slot.subject.name }} ({{ slot.subject.code }})</span>
+                            <span class="text-[11px] text-indigo-600">{{ slot.start_time|time:"H:i" }}–{{ slot.end_time|time:"H:i" }}</span>
+                        </div>
+                        <div class="text-[11px] text-slate-600">
+                            Teacher: {{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}
+                        </div>
+                        <div class="text-[11px] text-slate-500 flex items-center justify-between">
+                            <span>Div: {{ slot.division.name }}</span>
+                            <span>
+                                {% if slot.classroom %}Room {{ slot.classroom.room_number }}{% elif slot.laboratory %}Lab {{ slot.laboratory.lab_number }}{% else %}TBA{% endif %}
+                            </span>
+                        </div>
+                    </div>
+                    {% endfor %}
+                {% else %}
+                    <p class="text-[11px] text-slate-400 italic">No classes scheduled</p>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var previewEl = document.getElementById('generatedPreviewSection');
+    if (previewEl) {
+        previewEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    var form = document.getElementById('generateForm');
+    var submitBtn = document.getElementById('submitBtn');
+    var submitBtnText = document.getElementById('submitBtnText');
+    var genProgress = document.getElementById('genProgress');
+    var isSubmitting = false;
+
+    if (!form || !submitBtn) return;
+
+    form.addEventListener('submit', function (e) {
+        var submitter = e.submitter;
+        var actionVal = submitter && submitter.value ? submitter.value : 'generate';
+
+        if (actionVal === 'generate') {
+            if (isSubmitting) {
+                e.preventDefault();
+                return;
+            }
+            isSubmitting = true;
+            if (genProgress) genProgress.classList.remove('hidden');
+            if (submitBtnText) submitBtnText.textContent = 'Generating...';
+            submitBtn.classList.add('opacity-60', 'pointer-events-none');
+        }
+    });
+});
+</script>
 {% endblock %}
 
