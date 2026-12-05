@@ -1,0 +1,101 @@
+{% extends 'staff/base.html' %}
+
+{% block header_title %}Academic Monitoring{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Examinations</h3>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="text-slate-500 border-b border-slate-200">
+                    <tr>
+                        <th class="py-2 pr-4">Name</th>
+                        <th class="py-2 pr-4">Type</th>
+                        <th class="py-2 pr-4">Semester</th>
+                        <th class="py-2 pr-4">Dates</th>
+                        <th class="py-2 pr-4">Status</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for ex in examinations %}
+                    <tr>
+                        <td class="py-2 pr-4 font-semibold">{{ ex.name }}</td>
+                        <td class="py-2 pr-4">{{ ex.exam_type }}</td>
+                        <td class="py-2 pr-4">Sem {{ ex.semester.number }} ({{ ex.academic_year }})</td>
+                        <td class="py-2 pr-4">{{ ex.start_date }} to {{ ex.end_date }}</td>
+                        <td class="py-2 pr-4"><span class="px-2 py-0.5 rounded-full bg-slate-100 font-semibold">{{ ex.status }}</span></td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="py-4 text-slate-400">No examinations created yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Marks Entered &amp; Results Status</h3>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="text-slate-500 border-b border-slate-200">
+                    <tr>
+                        <th class="py-2 pr-4">Student</th>
+                        <th class="py-2 pr-4">Division</th>
+                        <th class="py-2 pr-4">Subject</th>
+                        <th class="py-2 pr-4">Marks</th>
+                        <th class="py-2 pr-4">Status</th>
+                        <th class="py-2 pr-4">Entered By</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for m in marks %}
+                    <tr>
+                        <td class="py-2 pr-4">{{ m.student.student_code }} — {{ m.student.user.get_full_name|default:m.student.user.username }}</td>
+                        <td class="py-2 pr-4">{{ m.student.division.name }}</td>
+                        <td class="py-2 pr-4">{{ m.exam_schedule.subject.code }}</td>
+                        <td class="py-2 pr-4 font-semibold">{% if m.is_absent %}AB{% else %}{{ m.marks_obtained }}/{{ m.exam_schedule.max_marks }}{% endif %} ({{ m.grade }})</td>
+                        <td class="py-2 pr-4"><span class="px-2 py-0.5 rounded-full {% if m.status == 'PUBLISHED' %}bg-emerald-50 text-emerald-700{% else %}bg-amber-50 text-amber-700{% endif %} font-semibold">{{ m.status }}</span></td>
+                        <td class="py-2 pr-4">{{ m.entered_by.username|default:"—" }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="6" class="py-4 text-slate-400">No marks recorded yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
+        <h3 class="text-sm font-bold text-slate-900 mb-3">Teacher-wise Marks &amp; Publication History</h3>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left">
+                <thead class="text-slate-500 border-b border-slate-200">
+                    <tr>
+                        <th class="py-2 pr-4">Action</th>
+                        <th class="py-2 pr-4">Student</th>
+                        <th class="py-2 pr-4">Subject</th>
+                        <th class="py-2 pr-4">Old → New</th>
+                        <th class="py-2 pr-4">By</th>
+                        <th class="py-2 pr-4">Time</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for log in audit_logs %}
+                    <tr>
+                        <td class="py-2 pr-4 font-semibold">{{ log.action }}</td>
+                        <td class="py-2 pr-4">{{ log.student_mark.student.student_code }}</td>
+                        <td class="py-2 pr-4">{{ log.student_mark.exam_schedule.subject.code }}</td>
+                        <td class="py-2 pr-4">{{ log.old_marks|default:"—" }} → {{ log.new_marks|default:"—" }} ({{ log.new_status }})</td>
+                        <td class="py-2 pr-4">{{ log.changed_by.username|default:"—" }}</td>
+                        <td class="py-2 pr-4">{{ log.created_at|date:"Y-m-d H:i" }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="6" class="py-4 text-slate-400">No marks audit history yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
