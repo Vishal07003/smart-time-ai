@@ -1,0 +1,176 @@
+{% extends "staff/base.html" %}
+
+{% block title %}{% if is_edit %}Edit Slot{% else %}Add Timetable Slot{% endif %} | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}{% if is_edit %}Edit Scheduled Slot{% else %}Schedule New Slot{% endif %}{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto w-full space-y-6">
+    <!-- Breadcrumb & Header -->
+    <div class="flex items-center gap-2 text-xs text-slate-500">
+        <a href="{% url 'staff:timetables' %}" class="hover:text-indigo-600 transition">Timetables</a>
+        <span>&bull;</span>
+        <a href="{% url 'staff:timetable_detail' id=timetable.id %}" class="hover:text-indigo-600 transition">{{ timetable.semester }} v{{ timetable.version }}</a>
+        <span>&bull;</span>
+        <span class="text-slate-800 font-semibold">{% if is_edit %}Edit Slot{% else %}Add Slot{% endif %}</span>
+    </div>
+
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-6 sm:p-8 shadow-xs">
+        <div class="mb-6 pb-6 border-b border-slate-100 flex items-center justify-between">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900 tracking-tight">
+                    {% if is_edit %}Edit Timetable Slot{% else %}Schedule New Slot{% endif %}
+                </h2>
+                <p class="text-xs text-slate-500 mt-1">
+                    {{ timetable.semester.program.name }} &bull; Semester {{ timetable.semester.number }} &bull; Academic Year {{ timetable.academic_year }}
+                </p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                v{{ timetable.version }}
+            </span>
+        </div>
+
+        <form method="post" class="space-y-5">
+            {% csrf_token %}
+
+            {% if form.non_field_errors %}
+                <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-1">
+                    {% for error in form.non_field_errors %}
+                        <p>{{ error }}</p>
+                    {% endfor %}
+                </div>
+            {% endif %}
+
+            <!-- Division & Batch -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="{{ form.division.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Class Division <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.division }}
+                    {% if form.division.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.division.errors.0 }}</p>
+                    {% endif %}
+                </div>
+                <div>
+                    <label for="{{ form.batch.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Practical Batch <span class="text-slate-400 font-normal lowercase">(optional)</span>
+                    </label>
+                    {{ form.batch }}
+                    {% if form.batch.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.batch.errors.0 }}</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Subject & Teacher -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="{{ form.subject.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Academic Subject <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.subject }}
+                    {% if form.subject.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.subject.errors.0 }}</p>
+                    {% endif %}
+                </div>
+                <div>
+                    <label for="{{ form.teacher.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Teacher / Faculty <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.teacher }}
+                    {% if form.teacher.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.teacher.errors.0 }}</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Day & Session Type -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="{{ form.day.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Day of Week <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.day }}
+                    {% if form.day.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.day.errors.0 }}</p>
+                    {% endif %}
+                </div>
+                <div>
+                    <label for="{{ form.session_type.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Session Type <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.session_type }}
+                    {% if form.session_type.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.session_type.errors.0 }}</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Start Time & End Time -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="{{ form.start_time.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Start Time <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.start_time }}
+                    {% if form.start_time.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.start_time.errors.0 }}</p>
+                    {% endif %}
+                </div>
+                <div>
+                    <label for="{{ form.end_time.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        End Time <span class="text-red-500">*</span>
+                    </label>
+                    {{ form.end_time }}
+                    {% if form.end_time.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.end_time.errors.0 }}</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Classroom & Laboratory Resources -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="{{ form.classroom.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Classroom <span class="text-slate-400 font-normal lowercase">(for lectures)</span>
+                    </label>
+                    {{ form.classroom }}
+                    {% if form.classroom.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.classroom.errors.0 }}</p>
+                    {% endif %}
+                </div>
+                <div>
+                    <label for="{{ form.laboratory.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Laboratory <span class="text-slate-400 font-normal lowercase">(for practicals)</span>
+                    </label>
+                    {{ form.laboratory }}
+                    {% if form.laboratory.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.laboratory.errors.0 }}</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Slot Status -->
+            <div>
+                <label for="{{ form.status.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Slot Status
+                </label>
+                {{ form.status }}
+                {% if form.status.errors %}
+                    <p class="text-xs text-red-600 mt-1">{{ form.status.errors.0 }}</p>
+                {% endif %}
+            </div>
+
+            <!-- Actions -->
+            <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+                <a href="{% url 'staff:timetable_detail' id=timetable.id %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition">
+                    Cancel
+                </a>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+                    {% if is_edit %}Save Changes{% else %}Add to Timetable{% endif %}
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
