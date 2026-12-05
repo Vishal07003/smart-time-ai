@@ -1,0 +1,215 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Timetable Conflicts | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Conflict &amp; Clash Detection{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-7xl mx-auto w-full">
+    <!-- Header Card -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-2 text-xs font-semibold text-rose-600 mb-1">
+                <span>Clash Detection Engine</span>
+                <span>&bull;</span>
+                <span class="text-slate-400">Teacher &bull; Classroom &bull; Laboratory &bull; Division Clashes</span>
+            </div>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight leading-snug">
+                Timetable Clashes &amp; Conflicts
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Automatically flags overlapping schedules across teachers, rooms, labs, and class batches
+            </p>
+        </div>
+        <div class="flex items-center gap-3">
+            {% if target_timetable %}
+                <form method="post" action="{% url 'staff:timetable_conflicts' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="run_check">
+                    <input type="hidden" name="timetable_id" value="{{ target_timetable.id }}">
+                    <button type="submit" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition duration-150">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                        </svg>
+                        <span>Re-Check Clashes</span>
+                    </button>
+                </form>
+            {% endif %}
+            <a href="{% url 'staff:timetables' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
+                <span>View Timetables</span>
+            </a>
+        </div>
+    </div>
+
+    <!-- Filter Card -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs">
+        <form method="get" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-center">
+            <!-- Timetable Filter -->
+            <div>
+                <select name="timetable" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-slate-700">
+                    <option value="">All Timetables</option>
+                    {% for tt in timetables %}
+                        <option value="{{ tt.id }}" {% if current_timetable == tt.id|stringformat:"s" %}selected{% endif %}>
+                            {{ tt.semester.program.code }} Sem {{ tt.semester.number }} ({{ tt.academic_year }}) v{{ tt.version }}
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Status Filter -->
+            <div>
+                <select name="status" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-slate-700">
+                    <option value="">All Statuses</option>
+                    {% for val, label in status_choices %}
+                        <option value="{{ val }}" {% if current_status == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Type Filter -->
+            <div>
+                <select name="type" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-slate-700">
+                    <option value="">All Conflict Types</option>
+                    {% for val, label in conflict_types %}
+                        <option value="{{ val }}" {% if current_type == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Buttons -->
+            <div class="flex items-center gap-2">
+                <button type="submit" class="flex-1 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+                    Filter
+                </button>
+                {% if current_timetable or current_status or current_type %}
+                    <a href="{% url 'staff:timetable_conflicts' %}" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold transition">
+                        Reset
+                    </a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+
+    <!-- Conflicts List -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        {% if page_obj.object_list %}
+            <div class="divide-y divide-slate-100">
+                {% for c in page_obj.object_list %}
+                    <div class="p-5 hover:bg-slate-50/60 transition flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div class="space-y-1.5 flex-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <!-- Severity Badge -->
+                                {% if c.severity == "HIGH" %}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 uppercase">
+                                        High Severity
+                                    </span>
+                                {% elif c.severity == "MEDIUM" %}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 uppercase">
+                                        Medium
+                                    </span>
+                                {% else %}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 uppercase">
+                                        Low
+                                    </span>
+                                {% endif %}
+
+                                <!-- Type -->
+                                <span class="font-bold text-xs text-slate-800">
+                                    {{ c.get_conflict_type_display }}
+                                </span>
+
+                                <!-- Timetable Reference -->
+                                <a href="{% url 'staff:timetable_detail' id=c.timetable.id %}" class="text-xs font-semibold text-indigo-600 hover:text-indigo-800 underline">
+                                    {{ c.timetable.semester.program.code }} Sem {{ c.timetable.semester.number }} v{{ c.timetable.version }}
+                                </a>
+
+                                <!-- Conflict Status -->
+                                <span class="text-[10px] font-semibold text-slate-400">
+                                    &bull; {{ c.status }}
+                                </span>
+                            </div>
+
+                            <!-- Description -->
+                            <p class="text-xs text-slate-700 font-medium">
+                                {{ c.description }}
+                            </p>
+
+                            <!-- Involving Slots -->
+                            <div class="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
+                                {% if c.slot %}
+                                    <span>Slot A: <strong>{{ c.slot.subject.code }}</strong> ({{ c.slot.day }} {{ c.slot.start_time|time:"H:i" }}-{{ c.slot.end_time|time:"H:i" }})</span>
+                                {% endif %}
+                                {% if c.conflicting_slot %}
+                                    <span>&bull; Slot B: <strong>{{ c.conflicting_slot.subject.code }}</strong> ({{ c.conflicting_slot.day }} {{ c.conflicting_slot.start_time|time:"H:i" }}-{{ c.conflicting_slot.end_time|time:"H:i" }})</span>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <!-- Action controls -->
+                        <div class="flex items-center gap-2 flex-shrink-0">
+                            {% if c.status == "DETECTED" %}
+                                <form method="post" action="{% url 'staff:timetable_conflicts' %}">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="resolve">
+                                    <input type="hidden" name="conflict_id" value="{{ c.id }}">
+                                    <button type="submit" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-2xs transition">
+                                        Mark Resolved
+                                    </button>
+                                </form>
+                                <form method="post" action="{% url 'staff:timetable_conflicts' %}">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="ignore">
+                                    <input type="hidden" name="conflict_id" value="{{ c.id }}">
+                                    <button type="submit" class="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 font-semibold text-xs transition">
+                                        Ignore
+                                    </button>
+                                </form>
+                            {% else %}
+                                <span class="text-xs text-slate-400 italic">Resolved/Ignored</span>
+                            {% endif %}
+                            <a href="{% url 'staff:timetable_detail' id=c.timetable.id %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">
+                                Inspect Grid
+                            </a>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+
+            <!-- Server-Side Pagination -->
+            {% if page_obj.has_other_pages %}
+                <div class="p-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+                    <div>
+                        Showing <span class="font-semibold text-slate-700">{{ page_obj.start_index }}</span> to <span class="font-semibold text-slate-700">{{ page_obj.end_index }}</span> of <span class="font-semibold text-slate-700">{{ paginator.count }}</span> conflicts
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        {% if page_obj.has_previous %}
+                            <a href="?page={{ page_obj.previous_page_number }}{% if current_timetable %}&timetable={{ current_timetable }}{% endif %}{% if current_status %}&status={{ current_status }}{% endif %}{% if current_type %}&type={{ current_type }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-medium transition">
+                                Previous
+                            </a>
+                        {% endif %}
+                        <span class="px-3 py-1.5 text-xs font-semibold text-slate-700">
+                            Page {{ page_obj.number }} of {{ paginator.num_pages }}
+                        </span>
+                        {% if page_obj.has_next %}
+                            <a href="?page={{ page_obj.next_page_number }}{% if current_timetable %}&timetable={{ current_timetable }}{% endif %}{% if current_status %}&status={{ current_status }}{% endif %}{% if current_type %}&type={{ current_type }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-medium transition">
+                                Next
+                            </a>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endif %}
+        {% else %}
+            <div class="py-16 text-center">
+                <div class="h-12 w-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                </div>
+                <h3 class="text-sm font-bold text-slate-900">Zero Clashes Detected</h3>
+                <p class="text-xs text-slate-500 max-w-sm mx-auto mb-4">
+                    All timetable slots meet hard constraints: no teacher double-booking, room overlap, or laboratory contention found.
+                </p>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
