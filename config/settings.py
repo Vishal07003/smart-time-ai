@@ -5,6 +5,7 @@ Django settings for SMART-TIME AI backend.
 import os
 from datetime import timedelta
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -13,16 +14,18 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Load environment variables from .env if present
 load_dotenv(BASE_DIR / ".env")
 
-# Quick-start development settings - unsuitable for production
-SECRET_KEY = os.getenv(
-    "SECRET_KEY",
-    "django-insecure-13orzceraw25l1+j%5ik4qs@%_s7($4y=4*t96jjfkd=(zm_v$",
-)
-
 DEBUG = os.getenv("DEBUG", "True").lower() in ("true", "1", "yes")
 
-ALLOWED_HOSTS = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "*").split(",") if h.strip()]
-if "testserver" not in ALLOWED_HOSTS:
+_DEV_INSECURE_SECRET_KEY = "django-insecure-13orzceraw25l1+j%5ik4qs@%_s7($4y=4*t96jjfkd=(zm_v$"
+SECRET_KEY = os.getenv("SECRET_KEY", _DEV_INSECURE_SECRET_KEY if DEBUG else "")
+if not DEBUG and (not SECRET_KEY or SECRET_KEY == _DEV_INSECURE_SECRET_KEY):
+    raise ImproperlyConfigured("SECRET_KEY environment variable must be set to a secure value when DEBUG is False.")
+
+_raw_hosts = os.getenv("ALLOWED_HOSTS", "*" if DEBUG else "")
+ALLOWED_HOSTS = [h.strip() for h in _raw_hosts.split(",") if h.strip()]
+if not DEBUG and (not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS):
+    raise ImproperlyConfigured("ALLOWED_HOSTS must be explicitly configured without '*' when DEBUG is False.")
+if DEBUG and "testserver" not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append("testserver")
 
 
@@ -145,7 +148,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 LANGUAGE_CODE = "en-us"
-TIME_ZONE = "UTC"
+TIME_ZONE = os.getenv("TIME_ZONE", "Asia/Kolkata")
 USE_I18N = True
 USE_TZ = True
 
@@ -213,8 +216,16 @@ SIMPLE_JWT = {
 }
 
 
-# CORS Settings
-CORS_ALLOW_ALL_ORIGINS = os.getenv("CORS_ALLOW_ALL_ORIGINS", "True").lower() in ("true", "1", "yes")
+# CORS & CSRF Settings
+CORS_ALLOW_ALL_ORIGINS = os.getenv(
+    "CORS_ALLOW_ALL_ORIGINS", "True" if DEBUG else "False"
+).lower() in ("true", "1", "yes")
+CORS_ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
+CSRF_TRUSTED_ORIGINS = [
+    o.strip() for o in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()
+]
 CORS_ALLOW_CREDENTIALS = True
 
 
