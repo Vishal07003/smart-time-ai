@@ -359,6 +359,11 @@ class StudentProfileSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
     division_name = serializers.CharField(source="division.name", read_only=True)
     batch_name = serializers.CharField(source="batch.name", read_only=True, default=None)
+    semester_id = serializers.UUIDField(source="division.semester.id", read_only=True)
+    semester_number = serializers.IntegerField(source="division.semester.number", read_only=True)
+    program_id = serializers.UUIDField(source="division.semester.program.id", read_only=True)
+    program_name = serializers.CharField(source="division.semester.program.name", read_only=True)
+    program_code = serializers.CharField(source="division.semester.program.code", read_only=True)
 
     class Meta:
         model = StudentProfile
@@ -371,6 +376,11 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             "division_name",
             "batch",
             "batch_name",
+            "semester_id",
+            "semester_number",
+            "program_id",
+            "program_name",
+            "program_code",
             "admission_year",
             "status",
             "created_at",
@@ -671,7 +681,7 @@ class StudentProfileUpdateSerializer(serializers.ModelSerializer):
 class StudentMeUpdateSerializer(serializers.ModelSerializer):
     """
     Serializer for Students updating their own profile via /api/v1/students/me/.
-    Strictly permits only personal user details.
+    Permits personal user details as well as student_code, roll_number, division, batch, admission_year.
     """
 
     first_name = serializers.CharField(
@@ -693,6 +703,29 @@ class StudentMeUpdateSerializer(serializers.ModelSerializer):
         max_length=15,
         validators=[validate_indian_phone],
     )
+    student_code = serializers.CharField(
+        required=False,
+        max_length=30,
+    )
+    roll_number = serializers.CharField(
+        required=False,
+        max_length=30,
+    )
+    division = serializers.PrimaryKeyRelatedField(
+        queryset=Division.objects.all(),
+        required=False,
+    )
+    batch = serializers.PrimaryKeyRelatedField(
+        queryset=PracticalBatch.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    admission_year = serializers.IntegerField(
+        required=False,
+        min_value=1900,
+        max_value=2100,
+        allow_null=True,
+    )
 
     class Meta:
         model = StudentProfile
@@ -700,6 +733,11 @@ class StudentMeUpdateSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "phone",
+            "student_code",
+            "roll_number",
+            "division",
+            "batch",
+            "admission_year",
         ]
 
     def validate_first_name(self, value):
@@ -723,15 +761,66 @@ class StudentMeUpdateSerializer(serializers.ModelSerializer):
         validate_indian_phone(cleaned)
         return cleaned
 
+    def validate_student_code(self, value):
+        cleaned = str(value).strip()
+        if not cleaned:
+            raise serializers.ValidationError("Student code cannot be empty.")
+        qs = StudentProfile.objects.filter(student_code__iexact=cleaned)
+        if self.instance:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise serializers.ValidationError("A student with this student code already exists.")
+        return cleaned
+
+    def validate_roll_number(self, value):
+        cleaned = str(value).strip()
+        if not cleaned:
+            raise serializers.ValidationError("Roll number cannot be empty.")
+        return cleaned
+
+    def validate(self, attrs):
+        division = attrs.get("division", getattr(self.instance, "division", None))
+        batch = attrs.get("batch", getattr(self.instance, "batch", None))
+        roll_number = attrs.get("roll_number", getattr(self.instance, "roll_number", None))
+
+        if division and roll_number:
+            qs = StudentProfile.objects.filter(
+                division=division,
+                roll_number__iexact=roll_number,
+            )
+            if self.instance:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError(
+                    {"roll_number": "A student with this roll number already exists in this division."}
+                )
+
+        if batch and division and batch.division_id != division.id:
+            raise serializers.ValidationError(
+                {"batch": "The selected practical batch does not belong to the selected division."}
+            )
+
+        return attrs
+
     def update(self, instance, validated_data):
         user = instance.user
+        user_updated = False
         if "first_name" in validated_data:
-            user.first_name = validated_data["first_name"]
+            user.first_name = validated_data.pop("first_name")
+            user_updated = True
         if "last_name" in validated_data:
-            user.last_name = validated_data["last_name"]
+            user.last_name = validated_data.pop("last_name")
+            user_updated = True
         if "phone" in validated_data:
-            user.phone = validated_data["phone"]
-        user.save()
+            user.phone = validated_data.pop("phone")
+            user_updated = True
+
+        with transaction.atomic():
+            if user_updated:
+                user.save()
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            instance.save()
         return instance
 
 
@@ -741,7 +830,7 @@ class StudentSelfProfileCreateSerializer(serializers.Serializer):
     """
 
     roll_number = serializers.CharField(required=True, max_length=30)
-    student_code = serializers.CharField(required=False, allow_blank=True, max_length=30)
+    student_code = serializers.CharField(required=True, max_length=30)
     division = serializers.PrimaryKeyRelatedField(
         queryset=Division.objects.all(),
         required=True,
@@ -777,6 +866,14 @@ class StudentSelfProfileCreateSerializer(serializers.Serializer):
         max_length=15,
         validators=[validate_indian_phone],
     )
+
+    def validate_student_code(self, value):
+        cleaned = str(value).strip()
+        if not cleaned:
+            raise serializers.ValidationError("Student code is required.")
+        if StudentProfile.objects.filter(student_code__iexact=cleaned).exists():
+            raise serializers.ValidationError("A student with this student code already exists.")
+        return cleaned
 
     def validate_roll_number(self, value):
         cleaned = str(value).strip()
@@ -853,10 +950,7 @@ class StudentSelfProfileCreateSerializer(serializers.Serializer):
         division = validated_data["division"]
         batch = validated_data.get("batch")
         roll_number = validated_data["roll_number"]
-        student_code = validated_data.get("student_code")
-
-        if not student_code:
-            student_code = f"STU-{user.username}".upper()[:30]
+        student_code = validated_data["student_code"]
 
         # Auto-compute admission_year from division's semester or current year if omitted
         admission_year = validated_data.get("admission_year")
@@ -873,14 +967,6 @@ class StudentSelfProfileCreateSerializer(serializers.Serializer):
             if user_updated:
                 user.save()
 
-            # Ensure student_code uniqueness
-            base_code = student_code
-            counter = 1
-            while StudentProfile.objects.filter(student_code__iexact=student_code).exists():
-                suffix = f"-{counter}"
-                student_code = f"{base_code[:30 - len(suffix)]}{suffix}"
-                counter += 1
-
             student = StudentProfile.objects.create(
                 user=user,
                 student_code=student_code,
@@ -891,3 +977,4 @@ class StudentSelfProfileCreateSerializer(serializers.Serializer):
                 status=StudentProfile.Status.ACTIVE,
             )
             return student
+
