@@ -4,7 +4,7 @@
 {% block header_title %}Timetable Grid &bull; {{ timetable.semester.program.code }} Sem {{ timetable.semester.number }}{% endblock %}
 
 {% block content %}
-<div class="space-y-6 max-w-7xl mx-auto w-full">
+<div class="space-y-6 w-full w-full">
     <!-- Top Metadata Card -->
     <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div>
@@ -175,12 +175,16 @@
 
                             <!-- Day Columns -->
                             {% for day_code, day_name in days %}
-                                <td class="p-2 align-top border-r border-slate-200 last:border-r-0 min-h-[90px] w-[14%]">
-                                    <div class="space-y-2">
+                                <td class="drop-zone-cell p-2 align-top border-r border-slate-200 last:border-r-0 min-h-[90px] w-[14%] transition-colors" data-day="{{ day_code }}" data-start="{{ start_str }}" data-end="{{ end_str }}">
+                                    <div class="slot-list space-y-2">
+                                        <button type="button" onclick="openQuickAddSlotModal('{{ day_code }}', '{{ start_str }}', '{{ end_str }}')" class="quick-add-empty-btn w-full min-h-[76px] flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-slate-300 bg-slate-50/60 text-xs font-semibold text-slate-500 hover:text-indigo-600 hover:border-indigo-400 hover:bg-indigo-50/50 transition cursor-pointer">
+                                            <span class="text-base leading-none">+</span>
+                                            <span>Add Slot</span>
+                                        </button>
                                         {# Access grid via dict lookup filter or iteration #}
                                         {% for s in slots %}
                                             {% if s.day == day_code and s.start_time|time:"H:i:s" == start_str %}
-                                                <div class="p-2.5 rounded-xl border transition shadow-2xs group relative {% if s.session_type == 'PRACTICAL' %}bg-emerald-50/70 border-emerald-200 hover:border-emerald-300{% elif s.session_type == 'TUTORIAL' %}bg-purple-50/70 border-purple-200 hover:border-purple-300{% else %}bg-blue-50/70 border-blue-200 hover:border-blue-300{% endif %}">
+                                                <div draggable="true" data-slot-id="{{ s.id }}" data-move-url="{% url 'staff:timetable_slot_move' timetable_id=timetable.id slot_id=s.id %}" class="draggable-slot cursor-grab active:cursor-grabbing p-2.5 rounded-xl border transition shadow-2xs group relative {% if s.session_type == 'PRACTICAL' %}bg-emerald-50/70 border-emerald-200 hover:border-emerald-300{% elif s.session_type == 'TUTORIAL' %}bg-purple-50/70 border-purple-200 hover:border-purple-300{% else %}bg-blue-50/70 border-blue-200 hover:border-blue-300{% endif %}">
                                                     <!-- Subject Code & Session Type -->
                                                     <div class="flex items-center justify-between gap-1 mb-1">
                                                         <span class="font-bold text-xs {% if s.session_type == 'PRACTICAL' %}text-emerald-900{% elif s.session_type == 'TUTORIAL' %}text-purple-900{% else %}text-blue-900{% endif %}">
@@ -259,5 +263,227 @@
             </table>
         </div>
     </div>
+    <div id="dndStatusBanner" class="hidden p-3.5 rounded-xl text-xs font-medium"></div>
 </div>
+
+<!-- Quick Add Slot Modal -->
+<div id="quickAddSlotModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg p-5 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900">Quick Add Timetable Slot</h3>
+                <p id="quickAddSlotMeta" class="text-[11px] text-slate-500 mt-0.5"></p>
+            </div>
+            <button type="button" onclick="closeQuickAddSlotModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">&times;</button>
+        </div>
+        <div id="quickAddError" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
+        <form id="quickAddSlotForm" class="space-y-3">
+            {% csrf_token %}
+            <input type="hidden" name="day" id="qa_day">
+            <input type="hidden" name="start_time" id="qa_start_time">
+            <input type="hidden" name="end_time" id="qa_end_time">
+            <input type="hidden" name="status" value="SCHEDULED">
+            <input type="hidden" name="subject" id="qa_subject">
+            <input type="hidden" name="teacher" id="qa_teacher">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-700 uppercase mb-1">Division</label>
+                    <select name="division" id="qa_division" data-searchable="true" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                        {% for div in divisions %}
+                            <option value="{{ div.id }}">{{ div.name }}</option>
+                        {% empty %}
+                            <option value="" disabled>No divisions available for this timetable.</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-700 uppercase mb-1">Session Type</label>
+                    <select name="session_type" id="qa_session_type" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                        <option value="LECTURE">Lecture</option>
+                        <option value="PRACTICAL">Practical</option>
+                        <option value="TUTORIAL">Tutorial</option>
+                    </select>
+                </div>
+            </div>
+            <div>
+                <label class="block text-[11px] font-bold text-slate-700 uppercase mb-1">Teacher &amp; Subject Assignment</label>
+                <select id="qa_assignment" data-searchable="true" required class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                    <option value="">Select existing assignment...</option>
+                    {% for a in quick_assignments %}
+                        <option value="{{ a.id }}" data-subject="{{ a.subject.id }}" data-teacher="{{ a.teacher.id }}">
+                            {{ a.subject.code }} - {{ a.subject.name }} ({{ a.teacher.user.get_full_name|default:a.teacher.user.username }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-700 uppercase mb-1">Classroom</label>
+                    <select name="classroom" id="qa_classroom" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                        <option value="">None</option>
+                        {% for c in quick_classrooms %}
+                            <option value="{{ c.id }}">{{ c.building }} - Room {{ c.room_number }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-slate-700 uppercase mb-1">Laboratory</label>
+                    <select name="laboratory" id="qa_laboratory" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                        <option value="">None</option>
+                        {% for l in quick_laboratories %}
+                            <option value="{{ l.id }}">{{ l.building }} - Lab {{ l.lab_number }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
+                <button type="button" onclick="closeQuickAddSlotModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Add Slot</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<style>
+.slot-list:has(.draggable-slot) .quick-add-empty-btn {
+    display: none;
+}
+</style>
+<script>
+function openQuickAddSlotModal(day, start, end) {
+    var modal = document.getElementById('quickAddSlotModal');
+    if (!modal) return;
+    document.getElementById('qa_day').value = day;
+    document.getElementById('qa_start_time').value = start;
+    document.getElementById('qa_end_time').value = end;
+    document.getElementById('quickAddSlotMeta').textContent = day + ' • ' + start.slice(0, 5) + ' - ' + end.slice(0, 5);
+    document.getElementById('quickAddError').classList.add('hidden');
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+}
+function closeQuickAddSlotModal() {
+    var modal = document.getElementById('quickAddSlotModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+}
+document.addEventListener('DOMContentLoaded', function () {
+    var qaAssign = document.getElementById('qa_assignment');
+    if (qaAssign) {
+        qaAssign.addEventListener('change', function () {
+            var opt = qaAssign.options[qaAssign.selectedIndex];
+            document.getElementById('qa_subject').value = opt ? (opt.getAttribute('data-subject') || '') : '';
+            document.getElementById('qa_teacher').value = opt ? (opt.getAttribute('data-teacher') || '') : '';
+        });
+    }
+    var qaForm = document.getElementById('quickAddSlotForm');
+    if (qaForm) {
+        qaForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var errEl = document.getElementById('quickAddError');
+            var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+            fetch("{% url 'staff:timetable_slot_quick_create' timetable_id=timetable.id %}", {
+                method: 'POST',
+                headers: { 'X-CSRFToken': csrf ? csrf.value : '' },
+                body: new FormData(qaForm)
+            })
+            .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+            .then(function (res) {
+                if (res.ok && res.data.success) {
+                    closeQuickAddSlotModal();
+                    window.location.reload();
+                } else {
+                    var msg = res.data.error || JSON.stringify(res.data.errors || 'Unable to add slot.');
+                    errEl.textContent = msg;
+                    errEl.classList.remove('hidden');
+                }
+            })
+            .catch(function () {
+                errEl.textContent = 'Network error while adding slot.';
+                errEl.classList.remove('hidden');
+            });
+        });
+    }
+});
+</script>
+<style>
+.slot-list:has(.draggable-slot) .quick-add-empty-btn {
+    display: none;
+}
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var draggedEl = null;
+    var banner = document.getElementById('dndStatusBanner');
+
+    function showBanner(msg, isError) {
+        if (!banner) return;
+        banner.textContent = msg;
+        banner.className = isError
+            ? 'p-3.5 rounded-xl text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200'
+            : 'p-3.5 rounded-xl text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200';
+    }
+
+    function getCsrfToken() {
+        var input = document.querySelector('input[name="csrfmiddlewaretoken"]');
+        return input ? input.value : '';
+    }
+
+    document.querySelectorAll('.draggable-slot').forEach(function (card) {
+        card.addEventListener('dragstart', function (e) {
+            draggedEl = card;
+            card.classList.add('opacity-50');
+            e.dataTransfer.effectAllowed = 'move';
+        });
+        card.addEventListener('dragend', function () {
+            card.classList.remove('opacity-50');
+            document.querySelectorAll('.drop-zone-cell').forEach(function (c) {
+                c.classList.remove('bg-indigo-50/70');
+            });
+        });
+    });
+
+    document.querySelectorAll('.drop-zone-cell').forEach(function (cell) {
+        cell.addEventListener('dragover', function (e) {
+            e.preventDefault();
+            cell.classList.add('bg-indigo-50/70');
+        });
+        cell.addEventListener('dragleave', function () {
+            cell.classList.remove('bg-indigo-50/70');
+        });
+        cell.addEventListener('drop', function (e) {
+            e.preventDefault();
+            cell.classList.remove('bg-indigo-50/70');
+            if (!draggedEl) return;
+
+            var moveUrl = draggedEl.getAttribute('data-move-url');
+            var day = cell.getAttribute('data-day');
+            var start = cell.getAttribute('data-start');
+            var end = cell.getAttribute('data-end');
+
+            fetch(moveUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRFToken': getCsrfToken()
+                },
+                body: JSON.stringify({ day: day, start_time: start, end_time: end })
+            })
+            .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, data: data }; }); })
+            .then(function (result) {
+                if (result.ok && result.data.success) {
+                    var list = cell.querySelector('.slot-list');
+                    if (list) list.appendChild(draggedEl);
+                    showBanner('Slot moved to ' + day + ' (' + start.slice(0, 5) + ' - ' + end.slice(0, 5) + ').', false);
+                } else {
+                    showBanner(result.data.error || 'Unable to move slot due to a scheduling conflict.', true);
+                }
+            })
+            .catch(function () {
+                showBanner('Network error while moving slot.', true);
+            });
+        });
+    });
+});
+</script>
 {% endblock %}
