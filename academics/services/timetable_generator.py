@@ -194,7 +194,47 @@ class TimetableGenerationService:
                 "conflicts": [],
             }
 
-        # 6. Load Teachers with Availabilities and Approved Leaves
+        # 6-7. Load Teachers, Rooms, and Divisions/Batches
+        teachers_data, rooms_data, divisions_data = self._load_solver_resources(
+            divisions=divisions,
+            all_assigned_teachers_dict=all_assigned_teachers_dict,
+            teacher_qualified_subjects=teacher_qualified_subjects,
+        )
+
+        # 8. Build Solver Input & Execute Solver
+        solver_input = {
+            "divisions": divisions_data,
+            "teachers": teachers_data,
+            "rooms": rooms_data,
+            "sessions_to_schedule": sessions_to_schedule,
+            "constraints": self.constraints,
+        }
+
+        solver = TimetableSolver(config=self.config)
+        solver_result = solver.solve(solver_input)
+
+        if solver_result.get("status") not in (
+            TimetableSolver.STATUS_FEASIBLE,
+            TimetableSolver.STATUS_OPTIMAL,
+        ):
+            return {
+                "status": solver_result.get("status", TimetableSolver.STATUS_INFEASIBLE),
+                "errors": solver_result.get("errors", ["Timetable generation is infeasible."]),
+                "conflicts": solver_result.get("conflicts", []),
+            }
+
+        # 9. Atomic Database Persistence (Timetable + TimetableSlots + Conflict Detection)
+        return self._persist_draft_timetable(semester=semester, solver_result=solver_result)
+
+    def _load_solver_resources(
+        self,
+        divisions: List[Division],
+        all_assigned_teachers_dict: Dict[str, Any],
+        teacher_qualified_subjects: Dict[str, List[str]],
+    ):
+        """Loads teacher availabilities/leaves, available rooms, and division/batch capacities."""
+        from accounts.models import StudentProfile
+
         teachers_data: List[Dict[str, Any]] = []
         for t_id, t_profile in all_assigned_teachers_dict.items():
             availabilities = list(
@@ -203,7 +243,6 @@ class TimetableGenerationService:
             leaves = list(
                 TeacherLeave.objects.filter(teacher=t_profile, status=TeacherLeave.Status.APPROVED)
             )
-
             leave_days_set = extract_leave_days(
                 leaves,
                 effective_start_date=self.effective_start_date or self.config.effective_start_date,
@@ -229,10 +268,8 @@ class TimetableGenerationService:
                 }
             )
 
-        # 7. Load Rooms (Classrooms & Laboratories)
         rooms_data: List[Dict[str, Any]] = []
-        classrooms = Classroom.objects.filter(status=Classroom.Status.AVAILABLE)
-        for cr in classrooms:
+        for cr in Classroom.objects.filter(status=Classroom.Status.AVAILABLE):
             rooms_data.append(
                 {
                     "id": str(cr.id),
@@ -243,8 +280,7 @@ class TimetableGenerationService:
                 }
             )
 
-        laboratories = Laboratory.objects.filter(status=Laboratory.Status.AVAILABLE)
-        for lab in laboratories:
+        for lab in Laboratory.objects.filter(status=Laboratory.Status.AVAILABLE):
             rooms_data.append(
                 {
                     "id": str(lab.id),
@@ -254,8 +290,6 @@ class TimetableGenerationService:
                     "status": lab.status,
                 }
             )
-
-        from accounts.models import StudentProfile
 
         divisions_data = []
         for d in divisions:
@@ -284,31 +318,11 @@ class TimetableGenerationService:
                 }
             )
 
-        # 8. Build Solver Input & Execute Solver
-        solver_input = {
-            "divisions": divisions_data,
-            "teachers": teachers_data,
-            "rooms": rooms_data,
-            "sessions_to_schedule": sessions_to_schedule,
-            "constraints": self.constraints,
-        }
+        return teachers_data, rooms_data, divisions_data
 
-        solver = TimetableSolver(config=self.config)
-        solver_result = solver.solve(solver_input)
-
-        if solver_result.get("status") not in (
-            TimetableSolver.STATUS_FEASIBLE,
-            TimetableSolver.STATUS_OPTIMAL,
-        ):
-            return {
-                "status": solver_result.get("status", TimetableSolver.STATUS_INFEASIBLE),
-                "errors": solver_result.get("errors", ["Timetable generation is infeasible."]),
-                "conflicts": solver_result.get("conflicts", []),
-            }
-
-        # 9. Atomic Database Persistence (Timetable + TimetableSlots + Conflict Detection)
+    def _persist_draft_timetable(self, semester: Semester, solver_result: Dict[str, Any]) -> Dict[str, Any]:
+        """Atomically creates a new GENERATED draft Timetable version with slots, history, and conflicts."""
         with transaction.atomic():
-            # Determine next version
             max_version = (
                 Timetable.objects.filter(
                     semester=semester,
@@ -326,33 +340,30 @@ class TimetableGenerationService:
                 created_by=self.created_by,
             )
 
-            slots_to_create = []
-            for a in solver_result.get("assignments", []):
-                slots_to_create.append(
-                    TimetableSlot(
-                        timetable=timetable,
-                        division_id=a["division_id"],
-                        batch_id=a.get("batch_id"),
-                        subject_id=a["subject_id"],
-                        teacher_id=a["teacher_id"],
-                        classroom_id=a.get("classroom_id"),
-                        laboratory_id=a.get("laboratory_id"),
-                        day=a["day"],
-                        start_time=a["start_time"],
-                        end_time=a["end_time"],
-                        session_type=a["session_type"],
-                        status=TimetableSlot.Status.SCHEDULED,
-                    )
+            slots_to_create = [
+                TimetableSlot(
+                    timetable=timetable,
+                    division_id=a["division_id"],
+                    batch_id=a.get("batch_id"),
+                    subject_id=a["subject_id"],
+                    teacher_id=a["teacher_id"],
+                    classroom_id=a.get("classroom_id"),
+                    laboratory_id=a.get("laboratory_id"),
+                    day=a["day"],
+                    start_time=a["start_time"],
+                    end_time=a["end_time"],
+                    session_type=a["session_type"],
+                    status=TimetableSlot.Status.SCHEDULED,
                 )
+                for a in solver_result.get("assignments", [])
+            ]
 
             if slots_to_create:
                 TimetableSlot.objects.bulk_create(slots_to_create)
 
-            # Phase 11: Log history
             from academics.services.timetable_history_service import TimetableHistoryService
             TimetableHistoryService.log_timetable_generated(timetable, changed_by=self.created_by)
 
-            # Run Phase 5 conflict detection
             conflict_service = ConflictDetectionService(timetable)
             detected_conflicts = conflict_service.detect_conflicts()
             serialized_conflicts = [
@@ -369,6 +380,7 @@ class TimetableGenerationService:
             res = {
                 "status": solver_result.get("status", TimetableSolver.STATUS_FEASIBLE),
                 "timetable_id": str(timetable.id),
+                "timetable_status": timetable.status,
                 "version": timetable.version,
                 "total_slots": len(slots_to_create),
                 "conflicts": serialized_conflicts,
@@ -379,3 +391,169 @@ class TimetableGenerationService:
             if "quality_breakdown" in solver_result:
                 res["quality_breakdown"] = solver_result["quality_breakdown"]
             return res
+
+    @classmethod
+    def optimize_existing(
+        cls,
+        timetable_id: Any,
+        created_by: Any = None,
+        config: Optional[SolverConfig] = None,
+        constraints: Optional[List[Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Safely optimizes an existing timetable into a new GENERATED draft version
+        while preserving existing assignments where possible and enforcing all hard constraints.
+        Never mutates or overwrites the source timetable.
+        """
+        try:
+            source_tt = Timetable.objects.select_related("semester", "semester__program").get(id=timetable_id)
+        except (Timetable.DoesNotExist, ValueError):
+            return {
+                "status": TimetableSolver.STATUS_INFEASIBLE,
+                "errors": [f"Timetable with ID '{timetable_id}' does not exist."],
+                "conflicts": [],
+            }
+
+        if source_tt.status == Timetable.Status.ARCHIVED:
+            return {
+                "status": TimetableSolver.STATUS_INFEASIBLE,
+                "errors": ["Cannot optimize an ARCHIVED timetable."],
+                "conflicts": [],
+            }
+
+        existing_slots = list(
+            TimetableSlot.objects.filter(timetable=source_tt)
+            .exclude(status=TimetableSlot.Status.CANCELLED)
+            .select_related("subject", "division", "batch", "teacher", "classroom", "laboratory")
+            .order_by("day", "start_time")
+        )
+
+        if not existing_slots:
+            service = cls(
+                semester_id=source_tt.semester_id,
+                academic_year=source_tt.academic_year,
+                created_by=created_by,
+                config=config,
+                constraints=constraints,
+            )
+            res = service.generate()
+            res["source_timetable_id"] = str(source_tt.id)
+            res["preserved_slots"] = 0
+            return res
+
+        # Build SolverConfig covering all existing slot days & time bounds if none provided
+        if config is None:
+            default_days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+            extra_days = [s.day for s in existing_slots if s.day not in default_days]
+            all_days = default_days + list(dict.fromkeys(extra_days))
+            min_start = min(s.start_time.strftime("%H:%M:%S") for s in existing_slots)
+            max_end = max(s.end_time.strftime("%H:%M:%S") for s in existing_slots)
+            solver_config = SolverConfig(
+                days=all_days,
+                daily_start_time=min("09:00:00", min_start),
+                daily_end_time=max("17:00:00", max_end),
+            )
+        else:
+            solver_config = config
+
+        service = cls(
+            semester_id=source_tt.semester_id,
+            academic_year=source_tt.academic_year,
+            created_by=created_by,
+            config=solver_config,
+            constraints=constraints,
+        )
+
+        divisions = list(
+            Division.objects.filter(semester=source_tt.semester).prefetch_related("batches")
+        )
+        subject_ids = {s.subject_id for s in existing_slots}
+        teacher_subject_qs = TeacherSubject.objects.filter(
+            subject_id__in=subject_ids
+        ).select_related("teacher", "teacher__user", "subject")
+
+        all_assigned_teachers_dict: Dict[str, Any] = {}
+        teacher_qualified_subjects: Dict[str, List[str]] = {}
+        for ts in teacher_subject_qs:
+            t_id_str = str(ts.teacher_id)
+            all_assigned_teachers_dict[t_id_str] = ts.teacher
+            teacher_qualified_subjects.setdefault(t_id_str, []).append(str(ts.subject_id))
+
+        slot_dur = max(1, solver_config.slot_duration_minutes)
+        sessions_to_schedule: List[Dict[str, Any]] = []
+        original_by_session_id: Dict[str, Dict[str, Any]] = {}
+
+        for idx, slot in enumerate(existing_slots):
+            sess_id = f"opt_{slot.id}_{idx}"
+            if slot.session_type == TimetableSlot.SessionType.PRACTICAL:
+                d_slots = max(1, math.ceil((slot.subject.duration_minutes or slot_dur) / slot_dur))
+            else:
+                d_slots = 1
+
+            pref_room_id = str(slot.laboratory_id or slot.classroom_id) if (slot.laboratory_id or slot.classroom_id) else None
+            pref_start = slot.start_time.strftime("%H:%M:%S")
+            pref_end = slot.end_time.strftime("%H:%M:%S")
+
+            sessions_to_schedule.append(
+                {
+                    "id": sess_id,
+                    "subject_id": str(slot.subject_id),
+                    "division_id": str(slot.division_id),
+                    "batch_id": str(slot.batch_id) if slot.batch_id else None,
+                    "session_type": slot.session_type,
+                    "duration_slots": d_slots,
+                    "preferred_teacher_id": str(slot.teacher_id),
+                    "preferred_room_id": pref_room_id,
+                    "preferred_day": slot.day,
+                    "preferred_start_time": pref_start,
+                    "preferred_end_time": pref_end,
+                }
+            )
+            original_by_session_id[sess_id] = {
+                "day": slot.day,
+                "start_time": pref_start,
+                "teacher_id": str(slot.teacher_id),
+                "room_id": pref_room_id,
+            }
+
+        teachers_data, rooms_data, divisions_data = service._load_solver_resources(
+            divisions=divisions,
+            all_assigned_teachers_dict=all_assigned_teachers_dict,
+            teacher_qualified_subjects=teacher_qualified_subjects,
+        )
+
+        solver_input = {
+            "divisions": divisions_data,
+            "teachers": teachers_data,
+            "rooms": rooms_data,
+            "sessions_to_schedule": sessions_to_schedule,
+            "constraints": service.constraints,
+        }
+
+        solver_result = TimetableSolver(config=solver_config).solve(solver_input)
+        if solver_result.get("status") not in (
+            TimetableSolver.STATUS_FEASIBLE,
+            TimetableSolver.STATUS_OPTIMAL,
+        ):
+            return {
+                "status": solver_result.get("status", TimetableSolver.STATUS_INFEASIBLE),
+                "source_timetable_id": str(source_tt.id),
+                "errors": solver_result.get("errors", ["Timetable optimization is infeasible."]),
+                "conflicts": solver_result.get("conflicts", []),
+            }
+
+        preserved_count = 0
+        for a in solver_result.get("assignments", []):
+            orig = original_by_session_id.get(a["session_id"])
+            if orig and (
+                a["day"] == orig["day"]
+                and a["start_time"] == orig["start_time"]
+                and a["teacher_id"] == orig["teacher_id"]
+                and a["room_id"] == orig["room_id"]
+            ):
+                preserved_count += 1
+
+        res = service._persist_draft_timetable(semester=source_tt.semester, solver_result=solver_result)
+        res["source_timetable_id"] = str(source_tt.id)
+        res["preserved_slots"] = preserved_count
+        return res

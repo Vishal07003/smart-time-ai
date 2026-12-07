@@ -94,6 +94,9 @@ class SchedulingSession:
     required_capacity: Optional[int] = None
     preferred_teacher_id: Optional[str] = None
     preferred_room_id: Optional[str] = None
+    preferred_day: Optional[str] = None
+    preferred_start_time: Optional[str] = None
+    preferred_end_time: Optional[str] = None
     allowed_teacher_ids: Optional[List[str]] = None
     allowed_room_ids: Optional[List[str]] = None
 
@@ -156,6 +159,7 @@ class OptimizationConfig:
     teacher_consecutive_weight: int = 5
     division_gap_weight: int = 15
     daily_load_balance_weight: int = 10
+    preservation_weight: int = 5
 
 
 @dataclass
@@ -350,6 +354,9 @@ class TimetableSolver:
                     required_capacity=int(raw_req_cap) if raw_req_cap is not None else None,
                     preferred_teacher_id=str(s["preferred_teacher_id"]) if s.get("preferred_teacher_id") else None,
                     preferred_room_id=str(s["preferred_room_id"]) if s.get("preferred_room_id") else None,
+                    preferred_day=str(s["preferred_day"]).upper() if s.get("preferred_day") else None,
+                    preferred_start_time=str(s["preferred_start_time"]) if s.get("preferred_start_time") else None,
+                    preferred_end_time=str(s["preferred_end_time"]) if s.get("preferred_end_time") else None,
                     allowed_teacher_ids=[str(tid) for tid in s.get("allowed_teacher_ids", [])] if s.get("allowed_teacher_ids") else None,
                     allowed_room_ids=[str(rid) for rid in s.get("allowed_room_ids", [])] if s.get("allowed_room_ids") else None,
                 )
@@ -822,6 +829,34 @@ class TimetableSolver:
                                 penalties.append(term)
                                 penalty_terms["natural_language_preferences"].append(term)
 
+            # 7. EXISTING_ASSIGNMENT_PRESERVATION (Phase A5)
+            # Small tie-breaking penalty for changing an existing timetable assignment,
+            # so valid assignments are preserved unless a higher-priority soft constraint improves quality.
+            if opt.preservation_weight > 0:
+                for s in sessions:
+                    has_pref = any(
+                        [
+                            s.preferred_day,
+                            s.preferred_start_time,
+                            s.preferred_teacher_id,
+                            s.preferred_room_id,
+                        ]
+                    )
+                    if not has_pref:
+                        continue
+                    for x_var, block_slots, t_id, r_id in session_var_map[s.id]:
+                        diff_cost = 0
+                        if s.preferred_day and block_slots[0].day != s.preferred_day:
+                            diff_cost += 1
+                        elif s.preferred_start_time and _normalize_time_str(block_slots[0].start_time) != _normalize_time_str(s.preferred_start_time):
+                            diff_cost += 1
+                        if s.preferred_teacher_id and t_id != s.preferred_teacher_id:
+                            diff_cost += 1
+                        if s.preferred_room_id and r_id != s.preferred_room_id:
+                            diff_cost += 1
+                        if diff_cost > 0:
+                            penalties.append(x_var * (diff_cost * opt.preservation_weight))
+
         if penalties:
             model.Minimize(sum(penalties))
 
@@ -883,7 +918,7 @@ class TimetableSolver:
                 }
                 total_penalty = sum(category_penalties.values())
                 if penalties:
-                    res["objective_value"] = solver.ObjectiveValue()
+                    res["objective_value"] = float(total_penalty)
                 res["quality_breakdown"] = {
                     "total_penalty": total_penalty,
                     "quality_score": round(100.0 / (1.0 + total_penalty / 100.0), 2),
