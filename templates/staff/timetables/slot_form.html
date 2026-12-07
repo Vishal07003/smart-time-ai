@@ -4,7 +4,7 @@
 {% block header_title %}{% if is_edit %}Edit Scheduled Slot{% else %}Schedule New Slot{% endif %}{% endblock %}
 
 {% block content %}
-<div class="max-w-2xl mx-auto w-full space-y-6">
+<div class="w-full w-full space-y-6">
     <!-- Breadcrumb & Header -->
     <div class="flex items-center gap-2 text-xs text-slate-500">
         <a href="{% url 'staff:timetables' %}" class="hover:text-indigo-600 transition">Timetables</a>
@@ -40,8 +40,8 @@
                 </div>
             {% endif %}
 
-            <!-- Division & Batch -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Slot Fields Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 w-full">
                 <div>
                     <label for="{{ form.division.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                         Class Division <span class="text-red-500">*</span>
@@ -60,10 +60,6 @@
                         <p class="text-xs text-red-600 mt-1">{{ form.batch.errors.0 }}</p>
                     {% endif %}
                 </div>
-            </div>
-
-            <!-- Subject & Teacher -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                     <label for="{{ form.subject.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                         Academic Subject <span class="text-red-500">*</span>
@@ -82,10 +78,6 @@
                         <p class="text-xs text-red-600 mt-1">{{ form.teacher.errors.0 }}</p>
                     {% endif %}
                 </div>
-            </div>
-
-            <!-- Day & Session Type -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                     <label for="{{ form.day.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                         Day of Week <span class="text-red-500">*</span>
@@ -104,10 +96,6 @@
                         <p class="text-xs text-red-600 mt-1">{{ form.session_type.errors.0 }}</p>
                     {% endif %}
                 </div>
-            </div>
-
-            <!-- Start Time & End Time -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                     <label for="{{ form.start_time.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                         Start Time <span class="text-red-500">*</span>
@@ -126,10 +114,15 @@
                         <p class="text-xs text-red-600 mt-1">{{ form.end_time.errors.0 }}</p>
                     {% endif %}
                 </div>
-            </div>
-
-            <!-- Classroom & Laboratory Resources -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label for="{{ form.status.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                        Slot Status
+                    </label>
+                    {{ form.status }}
+                    {% if form.status.errors %}
+                        <p class="text-xs text-red-600 mt-1">{{ form.status.errors.0 }}</p>
+                    {% endif %}
+                </div>
                 <div>
                     <label for="{{ form.classroom.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                         Classroom <span class="text-slate-400 font-normal lowercase">(for lectures)</span>
@@ -150,17 +143,6 @@
                 </div>
             </div>
 
-            <!-- Slot Status -->
-            <div>
-                <label for="{{ form.status.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                    Slot Status
-                </label>
-                {{ form.status }}
-                {% if form.status.errors %}
-                    <p class="text-xs text-red-600 mt-1">{{ form.status.errors.0 }}</p>
-                {% endif %}
-            </div>
-
             <!-- Actions -->
             <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
                 <a href="{% url 'staff:timetable_detail' id=timetable.id %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold transition">
@@ -173,4 +155,30 @@
         </form>
     </div>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    ['id_division', 'id_batch', 'id_subject', 'id_teacher', 'id_classroom', 'id_laboratory'].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.setAttribute('data-searchable', 'true');
+    });
+    if (typeof initSearchableSelects === 'function') initSearchableSelects();
+
+    var sessionSelect = document.getElementById('id_session_type');
+    var batchWrap = document.getElementById('id_batch') ? document.getElementById('id_batch').closest('div.relative, div') : null;
+    var classWrap = document.getElementById('id_classroom') ? document.getElementById('id_classroom').closest('div.relative, div') : null;
+    var labWrap = document.getElementById('id_laboratory') ? document.getElementById('id_laboratory').closest('div.relative, div') : null;
+
+    function toggleResourceFields() {
+        if (!sessionSelect) return;
+        var isPractical = sessionSelect.value === 'PRACTICAL';
+        if (batchWrap && batchWrap.parentElement) batchWrap.parentElement.style.display = isPractical ? '' : 'none';
+        if (labWrap && labWrap.parentElement) labWrap.parentElement.style.display = isPractical ? '' : 'none';
+        if (classWrap && classWrap.parentElement) classWrap.parentElement.style.display = isPractical ? 'none' : '';
+    }
+    if (sessionSelect) {
+        sessionSelect.addEventListener('change', toggleResourceFields);
+        toggleResourceFields();
+    }
+});
+</script>
 {% endblock %}
