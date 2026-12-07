@@ -1,0 +1,440 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Bulk Academic Structure Creation | SMART-TIME AI{% endblock %}
+{% block header_title %}Bulk Academic Structure Creation{% endblock %}
+
+{% block content %}
+<div class="space-y-4 w-full pb-12">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900">Bulk Academic Structure Creation</h1>
+            <p class="text-xs text-slate-500 mt-1">Create multiple semesters, divisions per semester, and optional practical batches in one atomic transaction.</p>
+        </div>
+        <a href="{% url 'staff:academic_departments' %}" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
+            <span>Back to Academic Lists</span>
+        </a>
+    </div>
+
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-4 sm:p-5 shadow-xs space-y-4 w-full">
+        {% csrf_token %}
+        <div id="bulkErrorBox" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
+        <div id="bulkSuccessBox" class="hidden p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700"></div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-semibold text-slate-700">Department</label>
+                    <button type="button" onclick="toggleInlineDept(true)" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Create Department</button>
+                </div>
+                <select id="bulkDeptSelect" data-searchable="true" onchange="onBulkDeptChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
+                    <option value="">Select Department...</option>
+                    {% for d in departments %}
+                        <option value="{{ d.id }}">{{ d.name }} ({{ d.code }})</option>
+                    {% endfor %}
+                </select>
+                <div id="inlineDeptBox" class="hidden mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div class="grid grid-cols-2 gap-2">
+                        <input type="text" id="inlineDeptName" placeholder="Department Name" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                        <input type="text" id="inlineDeptCode" placeholder="Code (e.g. CS)" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                    </div>
+                    <div id="inlineDeptErr" class="hidden text-[11px] text-rose-600"></div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" onclick="toggleInlineDept(false)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600">Cancel</button>
+                        <button type="button" id="inlineDeptSaveBtn" onclick="createInlineDept()" class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Create</button>
+                    </div>
+                </div>
+            </div>
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-semibold text-slate-700">Program</label>
+                    <button type="button" onclick="toggleInlineProg(true)" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Create Program</button>
+                </div>
+                <select id="bulkProgSelect" data-searchable="true" onchange="renderBulkPreview()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
+                    <option value="">Select Program...</option>
+                    {% for p in programs %}
+                        <option value="{{ p.id }}" data-dept="{{ p.department_id }}">{{ p.name }} ({{ p.code }})</option>
+                    {% endfor %}
+                </select>
+                <div id="inlineProgBox" class="hidden mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div class="grid grid-cols-3 gap-2">
+                        <input type="text" id="inlineProgName" placeholder="Program Name" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                        <input type="text" id="inlineProgCode" placeholder="Code (e.g. MCA)" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                        <input type="number" id="inlineProgDur" min="1" max="10" value="2" placeholder="Years" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                    </div>
+                    <div id="inlineProgErr" class="hidden text-[11px] text-rose-600"></div>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" onclick="toggleInlineProg(false)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600">Cancel</button>
+                        <button type="button" id="inlineProgSaveBtn" onclick="createInlineProg()" class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Create</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex items-center justify-between border-t border-slate-100 pt-4">
+            <h2 class="text-sm font-bold text-slate-900">Semesters &amp; Divisions</h2>
+            <button type="button" onclick="addBulkSemester()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
+                + Add Semester
+            </button>
+        </div>
+
+        <div id="bulkSemestersContainer" class="space-y-4"></div>
+
+        <div id="bulkPreviewBox" class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-700 space-y-1">
+            <div class="font-bold text-slate-900">Hierarchy Preview</div>
+            <div id="bulkPreviewSummary" class="text-slate-500">Add a semester above to preview new records.</div>
+            <div id="bulkPreviewTree" class="mt-2 space-y-1 text-slate-600"></div>
+        </div>
+
+        <div class="flex justify-end">
+            <button type="button" id="bulkSubmitBtn" onclick="submitBulkWizard()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer">
+                Create Bulk Structure
+            </button>
+        </div>
+    </div>
+</div>
+
+<script id="hierarchy-data" type="application/json">{{ hierarchy_json|safe }}</script>
+<script>
+var hierarchy = [];
+try {
+    hierarchy = JSON.parse(document.getElementById('hierarchy-data').textContent || '[]');
+} catch (e) {
+    hierarchy = [];
+}
+var bulkSemesters = [];
+var allProgramOptions = Array.from(document.querySelectorAll('#bulkProgSelect option[data-dept]')).map(function (o) {
+    return { id: o.value, deptId: o.getAttribute('data-dept'), text: o.textContent.trim() };
+});
+
+document.addEventListener('DOMContentLoaded', function () {
+    var deptSel = document.getElementById('bulkDeptSelect');
+    if (deptSel && Array.isArray(hierarchy)) {
+        hierarchy.forEach(function (d) {
+            var opt = document.createElement('option');
+            opt.value = d.id;
+            opt.textContent = d.name + ' (' + d.code + ')';
+            deptSel.appendChild(opt);
+        });
+        if (typeof initSearchableSelects === 'function') initSearchableSelects();
+    }
+});
+
+function onBulkDeptChange() {
+    var deptId = document.getElementById('bulkDeptSelect').value;
+    var progSel = document.getElementById('bulkProgSelect');
+    progSel.innerHTML = '<option value="">Select Program...</option>';
+    allProgramOptions.filter(function (p) { return p.deptId === deptId; }).forEach(function (p) {
+        var opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.text;
+        progSel.appendChild(opt);
+    });
+    var progInput = progSel.parentElement ? progSel.parentElement.querySelector('input[type="text"]') : null;
+    if (progInput) progInput.value = '';
+    renderBulkPreview();
+}
+
+function addBulkSemester() {
+    bulkSemesters.push({
+        sem_mode: 'new',
+        sem_data: { number: bulkSemesters.length + 1, academic_year: '2026-2027' },
+        divisions: [{ div_mode: 'new', div_data: { name: 'A', capacity: 60 }, batches: [] }]
+    });
+    renderBulkSemesters();
+}
+
+function removeBulkSemester(sIdx) {
+    bulkSemesters.splice(sIdx, 1);
+    renderBulkSemesters();
+}
+
+function addBulkDivision(sIdx) {
+    var count = bulkSemesters[sIdx].divisions.length;
+    var letter = String.fromCharCode(65 + (count % 26));
+    bulkSemesters[sIdx].divisions.push({
+        div_mode: 'new',
+        div_data: { name: letter, capacity: 60 },
+        batches: []
+    });
+    renderBulkSemesters();
+}
+
+function removeBulkDivision(sIdx, dIdx) {
+    bulkSemesters[sIdx].divisions.splice(dIdx, 1);
+    renderBulkSemesters();
+}
+
+function redistributeBatchesEqual(sIdx, dIdx) {
+    var div = bulkSemesters[sIdx].divisions[dIdx];
+    var n = div.batches.length;
+    if (n === 0) return;
+    var total = parseInt(div.div_data.capacity || 0, 10);
+    var base = Math.floor(total / n);
+    var rem = total % n;
+    for (var i = 0; i < n; i++) {
+        div.batches[i].capacity = base + (i < rem ? 1 : 0);
+    }
+}
+
+function onDivCapChange(sIdx, dIdx, val) {
+    bulkSemesters[sIdx].divisions[dIdx].div_data.capacity = Math.max(1, parseInt(val || 1, 10));
+    redistributeBatchesEqual(sIdx, dIdx);
+    renderBulkSemesters();
+}
+
+function onBatchCapChange(sIdx, dIdx, bIdx, val) {
+    var div = bulkSemesters[sIdx].divisions[dIdx];
+    var total = parseInt(div.div_data.capacity || 0, 10);
+    var n = div.batches.length;
+    if (n <= 1) {
+        div.batches[0].capacity = total;
+        renderBulkSemesters();
+        return;
+    }
+    var edited = Math.max(1, Math.min(total - (n - 1), parseInt(val || 1, 10)));
+    div.batches[bIdx].capacity = edited;
+    var remaining = total - edited;
+    var others = n - 1;
+    var base = Math.floor(remaining / others);
+    var rem = remaining % others;
+    var k = 0;
+    for (var i = 0; i < n; i++) {
+        if (i === bIdx) continue;
+        div.batches[i].capacity = base + (k < rem ? 1 : 0);
+        k++;
+    }
+    renderBulkSemesters();
+}
+
+function addBulkBatch(sIdx, dIdx) {
+    var div = bulkSemesters[sIdx].divisions[dIdx];
+    var bCount = div.batches.length + 1;
+    div.batches.push({ name: 'B' + bCount, capacity: 0 });
+    redistributeBatchesEqual(sIdx, dIdx);
+    renderBulkSemesters();
+}
+
+function removeBulkBatch(sIdx, dIdx, bIdx) {
+    bulkSemesters[sIdx].divisions[dIdx].batches.splice(bIdx, 1);
+    redistributeBatchesEqual(sIdx, dIdx);
+    renderBulkSemesters();
+}
+
+function renderBulkSemesters() {
+    var container = document.getElementById('bulkSemestersContainer');
+    container.innerHTML = '';
+    bulkSemesters.forEach(function (sem, sIdx) {
+        var card = document.createElement('div');
+        card.className = 'rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/40';
+        var divThemes = [
+            { border: 'border-indigo-200 border-l-4 border-l-indigo-500', header: 'bg-indigo-50/70', badge: 'bg-indigo-100 text-indigo-800' },
+            { border: 'border-emerald-200 border-l-4 border-l-emerald-500', header: 'bg-emerald-50/70', badge: 'bg-emerald-100 text-emerald-800' },
+            { border: 'border-amber-200 border-l-4 border-l-amber-500', header: 'bg-amber-50/70', badge: 'bg-amber-100 text-amber-800' },
+            { border: 'border-violet-200 border-l-4 border-l-violet-500', header: 'bg-violet-50/70', badge: 'bg-violet-100 text-violet-800' }
+        ];
+        var divsHtml = sem.divisions.map(function (div, dIdx) {
+            var theme = divThemes[dIdx % divThemes.length];
+            var batchesHtml = div.batches.map(function (b, bIdx) {
+                return '<div class="flex items-center gap-2 mt-1.5">' +
+                    '<input type="text" value="' + b.name + '" onchange="bulkSemesters[' + sIdx + '].divisions[' + dIdx + '].batches[' + bIdx + '].name=this.value;renderBulkPreview()" class="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" placeholder="Batch">' +
+                    '<input type="number" min="1" value="' + b.capacity + '" onchange="onBatchCapChange(' + sIdx + ',' + dIdx + ',' + bIdx + ',this.value)" class="w-20 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" placeholder="Cap">' +
+                    '<button type="button" onclick="removeBulkBatch(' + sIdx + ',' + dIdx + ',' + bIdx + ')" class="text-rose-600 text-xs font-semibold flex-shrink-0">Remove</button>' +
+                    '</div>';
+            }).join('');
+            var allocSum = div.batches.reduce(function (a, b) { return a + (parseInt(b.capacity || 0, 10)); }, 0);
+            var allocBadge = div.batches.length ? '<span class="text-[11px] font-semibold ' + (allocSum === div.div_data.capacity ? 'text-emerald-700' : 'text-rose-600') + '">Allocated: ' + allocSum + ' / ' + div.div_data.capacity + '</span>' : '';
+            var divLabel = (div.div_data.name || '').trim().toUpperCase() || String.fromCharCode(65 + (dIdx % 26));
+            return '<div class="rounded-xl bg-white border ' + theme.border + ' overflow-hidden">' +
+                '<div class="px-3.5 py-2 ' + theme.header + ' flex items-center justify-between gap-2 border-b border-slate-100">' +
+                    '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wider ' + theme.badge + '">DIVISION ' + divLabel + '</span>' +
+                    '<button type="button" onclick="removeBulkDivision(' + sIdx + ',' + dIdx + ')" class="text-rose-600 text-xs font-semibold">Remove</button>' +
+                '</div>' +
+                '<div class="p-3.5 space-y-2.5">' +
+                    '<div class="flex items-center gap-2">' +
+                        '<input type="text" value="' + div.div_data.name + '" onchange="bulkSemesters[' + sIdx + '].divisions[' + dIdx + '].div_data.name=this.value;renderBulkSemesters()" class="flex-1 min-w-0 px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg" placeholder="Div (e.g. A)">' +
+                        '<input type="number" min="1" value="' + div.div_data.capacity + '" onchange="onDivCapChange(' + sIdx + ',' + dIdx + ',this.value)" class="w-24 px-3 py-2 text-xs border border-slate-300 rounded-lg" placeholder="Capacity">' +
+                    '</div>' +
+                    '<div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1.5">' +
+                        '<div class="flex items-center justify-between gap-2">' +
+                            '<span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Practical Batches</span>' +
+                            '<div class="flex items-center gap-2">' +
+                                allocBadge +
+                                '<button type="button" onclick="addBulkBatch(' + sIdx + ',' + dIdx + ')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold">+ Add Batch</button>' +
+                            '</div>' +
+                        '</div>' +
+                        batchesHtml +
+                    '</div>' +
+                '</div>' +
+            '</div>';
+        }).join('');
+
+        card.innerHTML =
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                '<div class="flex items-center gap-2">' +
+                    '<span class="text-xs font-bold text-slate-800">Semester</span>' +
+                    '<input type="number" min="1" max="12" value="' + sem.sem_data.number + '" onchange="bulkSemesters[' + sIdx + '].sem_data.number=parseInt(this.value||1);renderBulkPreview()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-20">' +
+                    '<input type="text" value="' + sem.sem_data.academic_year + '" onchange="bulkSemesters[' + sIdx + '].sem_data.academic_year=this.value;renderBulkPreview()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-28" placeholder="2026-2027">' +
+                '</div>' +
+                '<div class="flex items-center gap-2">' +
+                    '<button type="button" onclick="addBulkDivision(' + sIdx + ')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">+ Add Division</button>' +
+                    '<button type="button" onclick="removeBulkSemester(' + sIdx + ')" class="text-rose-600 text-xs font-semibold">Remove</button>' +
+                '</div>' +
+            '</div>' +
+            '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">' + divsHtml + '</div>';
+        container.appendChild(card);
+    });
+    renderBulkPreview();
+}
+
+function renderBulkPreview() {
+    var summary = document.getElementById('bulkPreviewSummary');
+    var tree = document.getElementById('bulkPreviewTree');
+    if (!bulkSemesters.length) {
+        summary.textContent = 'Add a semester above to preview new records.';
+        tree.innerHTML = '';
+        return;
+    }
+    var divCount = bulkSemesters.reduce(function (acc, s) { return acc + s.divisions.length; }, 0);
+    var batchCount = bulkSemesters.reduce(function (acc, s) {
+        return acc + s.divisions.reduce(function (bAcc, d) { return bAcc + d.batches.length; }, 0);
+    }, 0);
+    summary.textContent = 'New Semesters: ' + bulkSemesters.length + ' | New Divisions: ' + divCount + ' | New Practical Batches: ' + batchCount;
+    tree.innerHTML = bulkSemesters.map(function (s) {
+        var dList = s.divisions.map(function (d) { return d.div_data.name; }).join(', ');
+        return '<div><strong>Semester ' + s.sem_data.number + ' (' + s.sem_data.academic_year + '):</strong> ' + (dList || 'No divisions') + '</div>';
+    }).join('');
+}
+
+function submitBulkWizard() {
+    var errBox = document.getElementById('bulkErrorBox');
+    var okBox = document.getElementById('bulkSuccessBox');
+    errBox.classList.add('hidden');
+    okBox.classList.add('hidden');
+
+    var deptId = document.getElementById('bulkDeptSelect').value;
+    var progId = document.getElementById('bulkProgSelect').value;
+    if (!deptId || !progId || !bulkSemesters.length) {
+        errBox.textContent = 'Please select a Department, Program, and add at least one Semester.';
+        errBox.classList.remove('hidden');
+        return;
+    }
+
+    var btn = document.getElementById('bulkSubmitBtn');
+    btn.disabled = true;
+    var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+
+    fetch("{% url 'staff:academic_structure_create' %}", {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrf ? csrf.value : ''
+        },
+        body: JSON.stringify({
+            dept_mode: 'select',
+            dept_id: deptId,
+            prog_mode: 'select',
+            prog_id: progId,
+            semesters: bulkSemesters
+        })
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+        btn.disabled = false;
+        if (res.ok && res.data.success) {
+            okBox.textContent = 'Created ' + res.data.created.semesters + ' semester(s), ' + res.data.created.divisions + ' division(s), ' + res.data.created.batches + ' batch(es).';
+            okBox.classList.remove('hidden');
+        } else {
+            errBox.textContent = JSON.stringify(res.data.errors || res.data.error || 'Bulk creation failed.');
+            errBox.classList.remove('hidden');
+        }
+    })
+    .catch(function () {
+        btn.disabled = false;
+        errBox.textContent = 'Network error while creating bulk structure.';
+        errBox.classList.remove('hidden');
+    });
+}
+
+function toggleInlineDept(show) {
+    document.getElementById('inlineDeptBox').classList.toggle('hidden', !show);
+    document.getElementById('inlineDeptErr').classList.add('hidden');
+}
+
+function toggleInlineProg(show) {
+    document.getElementById('inlineProgBox').classList.toggle('hidden', !show);
+    document.getElementById('inlineProgErr').classList.add('hidden');
+}
+
+function createInlineDept() {
+    var name = document.getElementById('inlineDeptName').value.trim();
+    var code = document.getElementById('inlineDeptCode').value.trim();
+    var err = document.getElementById('inlineDeptErr');
+    if (!name || !code) {
+        err.textContent = 'Department name and code are required.';
+        err.classList.remove('hidden');
+        return;
+    }
+    var btn = document.getElementById('inlineDeptSaveBtn');
+    btn.disabled = true;
+    var fd = new FormData();
+    fd.append('name', name);
+    fd.append('code', code);
+    var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    fetch("{% url 'staff:academic_department_create' %}", {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrf ? csrf.value : '' },
+        body: fd
+    }).then(function (r) {
+        btn.disabled = false;
+        if (r.ok) {
+            window.location.reload();
+        } else {
+            err.textContent = 'Unable to create department (check for duplicate code).';
+            err.classList.remove('hidden');
+        }
+    }).catch(function () {
+        btn.disabled = false;
+        err.textContent = 'Network error.';
+        err.classList.remove('hidden');
+    });
+}
+
+function createInlineProg() {
+    var deptId = document.getElementById('bulkDeptSelect').value;
+    var name = document.getElementById('inlineProgName').value.trim();
+    var code = document.getElementById('inlineProgCode').value.trim();
+    var dur = document.getElementById('inlineProgDur').value || '2';
+    var err = document.getElementById('inlineProgErr');
+    if (!deptId || !name || !code) {
+        err.textContent = 'Select a Department and enter Program name & code.';
+        err.classList.remove('hidden');
+        return;
+    }
+    var btn = document.getElementById('inlineProgSaveBtn');
+    btn.disabled = true;
+    var fd = new FormData();
+    fd.append('department', deptId);
+    fd.append('name', name);
+    fd.append('code', code);
+    fd.append('duration_years', dur);
+    var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    fetch("{% url 'staff:academic_program_create' %}", {
+        method: 'POST',
+        headers: { 'X-CSRFToken': csrf ? csrf.value : '' },
+        body: fd
+    }).then(function (r) {
+        btn.disabled = false;
+        if (r.ok) {
+            window.location.reload();
+        } else {
+            err.textContent = 'Unable to create program (check for duplicate code).';
+            err.classList.remove('hidden');
+        }
+    }).catch(function () {
+        btn.disabled = false;
+        err.textContent = 'Network error.';
+        err.classList.remove('hidden');
+    });
+}
+</script>
+{% endblock %}
