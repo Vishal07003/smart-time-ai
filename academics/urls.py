@@ -7,6 +7,10 @@ from .views import (
     ConstraintParseAndValidateView,
     DepartmentViewSet,
     DivisionViewSet,
+    ExaminationViewSet,
+    ExamScheduleViewSet,
+    FCMDeviceRegisterView,
+    FCMDeviceUnregisterView,
     LaboratoryViewSet,
     NotificationViewSet,
     PracticalBatchViewSet,
@@ -16,8 +20,12 @@ from .views import (
     SemesterViewSet,
     StaffDashboardView,
     StudentDashboardView,
+    StudentMarkViewSet,
+    StudentMarksheetPDFView,
+    StudentResultsView,
     SubjectViewSet,
     SubstituteSuggestionsView,
+    TeacherAcademicAssignmentsView,
     TeacherAvailabilityViewSet,
     TeacherDashboardView,
     TeacherLeaveViewSet,
@@ -50,6 +58,9 @@ router.register("timetable-conflicts", TimetableConflictViewSet, basename="timet
 router.register("substitutions", TeacherSubstitutionViewSet, basename="substitution")
 router.register("notifications", NotificationViewSet, basename="notification")
 router.register("timetable-history", TimetableChangeLogViewSet, basename="timetable-history")
+router.register("examinations", ExaminationViewSet, basename="examination")
+router.register("exam-schedules", ExamScheduleViewSet, basename="exam-schedule")
+router.register("marks", StudentMarkViewSet, basename="student-mark")
 
 urlpatterns = [
     path(
@@ -92,6 +103,32 @@ urlpatterns = [
         StudentDashboardView.as_view(),
         name="student-dashboard",
     ),
+    path(
+        "teacher/assignments/",
+        TeacherAcademicAssignmentsView.as_view(),
+        name="teacher-assignments",
+    ),
+    path(
+        "student/results/",
+        StudentResultsView.as_view(),
+        name="student-results",
+    ),
+    path(
+        "student/marksheets/<uuid:examination_id>/pdf/",
+        StudentMarksheetPDFView.as_view(),
+        name="student-marksheet-pdf",
+    ),
+    path(
+        "notifications/devices/",
+        FCMDeviceRegisterView.as_view(),
+        name="fcm-device-register",
+    ),
+    path(
+        "notifications/devices/unregister/",
+        FCMDeviceUnregisterView.as_view(),
+        name="fcm-device-unregister",
+    ),
 ] + router.urls
+
 
 

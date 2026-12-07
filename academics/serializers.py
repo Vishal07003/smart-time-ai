@@ -6,11 +6,16 @@ from .models import (
     Classroom,
     Department,
     Division,
+    Examination,
+    ExamSchedule,
+    FCMDevice,
     Laboratory,
+    MarksAuditLog,
     PracticalBatch,
     Program,
     Semester,
     SlotReschedule,
+    StudentMark,
     Subject,
     TeacherAvailability,
     TeacherLeave,
@@ -1357,7 +1362,204 @@ class TimetableChangeLogSerializer(serializers.ModelSerializer):
         }
 
 
+class FCMDeviceRegisterSerializer(serializers.ModelSerializer):
+    """
+    Serializer for registering or updating an FCM device token.
+    Never exposes internal tokens or details in sensitive manner.
+    """
+
+    registration_token = serializers.CharField(
+        write_only=True,
+        required=True,
+        trim_whitespace=True,
+        error_messages={"blank": "Registration token cannot be blank."},
+    )
+    device_type = serializers.ChoiceField(
+        choices=FCMDevice.DeviceType.choices,
+        default=FCMDevice.DeviceType.ANDROID,
+        required=False,
+    )
+    device_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        max_length=255,
+    )
+
+    class Meta:
+        model = FCMDevice
+        fields = ["id", "registration_token", "device_type", "device_id", "is_active", "created_at"]
+        read_only_fields = ["id", "is_active", "created_at"]
+
+    def validate_registration_token(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Registration token cannot be blank.")
+        return value.strip()
 
 
+class ExaminationSerializer(serializers.ModelSerializer):
+    semester_number = serializers.IntegerField(source="semester.number", read_only=True)
+    program_code = serializers.CharField(source="semester.program.code", read_only=True)
+
+    class Meta:
+        model = Examination
+        fields = [
+            "id", "name", "exam_type", "semester", "semester_number", "program_code",
+            "academic_year", "start_date", "end_date", "status", "created_by", "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "created_by", "created_at", "updated_at"]
 
 
+class ExamScheduleSerializer(serializers.ModelSerializer):
+    examination_name = serializers.CharField(source="examination.name", read_only=True)
+    subject_code = serializers.CharField(source="subject.code", read_only=True)
+    subject_name = serializers.CharField(source="subject.name", read_only=True)
+    classroom_name = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExamSchedule
+        fields = [
+            "id", "examination", "examination_name", "subject", "subject_code", "subject_name",
+            "exam_date", "start_time", "end_time", "classroom", "classroom_name",
+            "laboratory", "laboratory_name", "max_marks", "passing_marks", "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_classroom_name(self, obj):
+        return f"{obj.classroom.building}-{obj.classroom.room_number}" if obj.classroom else None
+
+    def get_laboratory_name(self, obj):
+        return f"{obj.laboratory.building}-{obj.laboratory.lab_number}" if obj.laboratory else None
+
+
+class StudentMarkSerializer(serializers.ModelSerializer):
+    student_code = serializers.CharField(source="student.student_code", read_only=True)
+    student_name = serializers.CharField(source="student.user.get_full_name", read_only=True)
+    roll_number = serializers.CharField(source="student.roll_number", read_only=True)
+    division_name = serializers.CharField(source="student.division.name", read_only=True)
+    subject_code = serializers.CharField(source="exam_schedule.subject.code", read_only=True)
+    subject_name = serializers.CharField(source="exam_schedule.subject.name", read_only=True)
+    max_marks = serializers.IntegerField(source="exam_schedule.max_marks", read_only=True)
+    passing_marks = serializers.IntegerField(source="exam_schedule.passing_marks", read_only=True)
+    grade = serializers.CharField(read_only=True)
+    is_pass = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = StudentMark
+        fields = [
+            "id", "exam_schedule", "student", "student_code", "student_name", "roll_number",
+            "division_name", "subject_code", "subject_name", "marks_obtained", "max_marks",
+            "passing_marks", "is_absent", "remarks", "status", "grade", "is_pass",
+            "entered_by", "published_by", "published_at", "created_at", "updated_at",
+        ]
+        read_only_fields = [
+            "id", "status", "entered_by", "published_by", "published_at", "created_at", "updated_at",
+        ]
+
+
+class MarksAuditLogSerializer(serializers.ModelSerializer):
+    changed_by_username = serializers.CharField(source="changed_by.username", read_only=True)
+    student_code = serializers.CharField(source="student_mark.student.student_code", read_only=True)
+    subject_code = serializers.CharField(source="student_mark.exam_schedule.subject.code", read_only=True)
+
+    class Meta:
+        model = MarksAuditLog
+        fields = [
+            "id", "student_mark", "student_code", "subject_code", "action",
+            "old_marks", "new_marks", "old_status", "new_status",
+            "changed_by", "changed_by_username", "reason", "created_at",
+        ]
+
+
+class FCMDeviceUnregisterSerializer(serializers.Serializer):
+    """
+    Serializer for unregistering/deactivating an FCM device token upon logout.
+    """
+
+    registration_token = serializers.CharField(
+        write_only=True,
+        required=True,
+        trim_whitespace=True,
+        error_messages={"blank": "Registration token cannot be blank."},
+    )
+
+    def validate_registration_token(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Registration token cannot be blank.")
+        return value.strip()
+
+
+class ExaminationSerializer(serializers.ModelSerializer):
+    semester_number = serializers.IntegerField(source="semester.number", read_only=True)
+    program_code = serializers.CharField(source="semester.program.code", read_only=True)
+
+    class Meta:
+        model = Examination
+        fields = [
+            "id", "name", "exam_type", "semester", "semester_number", "program_code",
+            "academic_year", "start_date", "end_date", "status", "created_by", "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "created_by", "created_at", "updated_at"]
+
+
+class ExamScheduleSerializer(serializers.ModelSerializer):
+    examination_name = serializers.CharField(source="examination.name", read_only=True)
+    subject_code = serializers.CharField(source="subject.code", read_only=True)
+    subject_name = serializers.CharField(source="subject.name", read_only=True)
+    classroom_name = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ExamSchedule
+        fields = [
+            "id", "examination", "examination_name", "subject", "subject_code", "subject_name",
+            "exam_date", "start_time", "end_time", "classroom", "classroom_name",
+            "laboratory", "laboratory_name", "max_marks", "passing_marks", "created_at", "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_classroom_name(self, obj):
+        return f"{obj.classroom.building}-{obj.classroom.room_number}" if obj.classroom else None
+
+    def get_laboratory_name(self, obj):
+        return f"{obj.laboratory.building}-{obj.laboratory.lab_number}" if obj.laboratory else None
+
+
+class StudentMarkSerializer(serializers.ModelSerializer):
+    student_code = serializers.CharField(source="student.student_code", read_only=True)
+    student_name = serializers.CharField(source="student.user.get_full_name", read_only=True)
+    roll_number = serializers.CharField(source="student.roll_number", read_only=True)
+    division_name = serializers.CharField(source="student.division.name", read_only=True)
+    subject_code = serializers.CharField(source="exam_schedule.subject.code", read_only=True)
+    subject_name = serializers.CharField(source="exam_schedule.subject.name", read_only=True)
+    max_marks = serializers.IntegerField(source="exam_schedule.max_marks", read_only=True)
+    passing_marks = serializers.IntegerField(source="exam_schedule.passing_marks", read_only=True)
+    grade = serializers.CharField(read_only=True)
+    is_pass = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = StudentMark
+        fields = [
+            "id", "exam_schedule", "student", "student_code", "student_name", "roll_number",
+            "division_name", "subject_code", "subject_name", "marks_obtained", "max_marks",
+            "passing_marks", "is_absent", "remarks", "status", "grade", "is_pass",
+            "entered_by", "published_by", "published_at", "created_at", "updated_at",
+        ]
+        read_only_fields = [
+            "id", "status", "entered_by", "published_by", "published_at", "created_at", "updated_at",
+        ]
+
+
+class MarksAuditLogSerializer(serializers.ModelSerializer):
+    changed_by_username = serializers.CharField(source="changed_by.username", read_only=True)
+    student_code = serializers.CharField(source="student_mark.student.student_code", read_only=True)
+    subject_code = serializers.CharField(source="student_mark.exam_schedule.subject.code", read_only=True)
+
+    class Meta:
+        model = MarksAuditLog
+        fields = [
+            "id", "student_mark", "student_code", "subject_code", "action",
+            "old_marks", "new_marks", "old_status", "new_status",
+            "changed_by", "changed_by_username", "reason", "created_at",
+        ]

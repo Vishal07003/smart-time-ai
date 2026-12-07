@@ -1475,5 +1475,232 @@ class TimetableChangeLog(models.Model):
         raise ValidationError("TimetableChangeLog records are immutable and cannot be deleted.")
 
 
+class FCMDevice(models.Model):
+    """
+    Stores Firebase Cloud Messaging (FCM) registration tokens for users' mobile devices.
+    Used for dispatching real-time push notifications.
+    """
+
+    class DeviceType(models.TextChoices):
+        ANDROID = "ANDROID", "Android"
+        IOS = "IOS", "iOS"
+        WEB = "WEB", "Web"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.CASCADE,
+        related_name="fcm_devices",
+        help_text="User associated with this device",
+    )
+    registration_token = models.TextField(
+        unique=True,
+        help_text="FCM device registration token",
+    )
+    device_type = models.CharField(
+        max_length=10,
+        choices=DeviceType.choices,
+        default=DeviceType.ANDROID,
+        help_text="Device platform (ANDROID, IOS, WEB)",
+    )
+    device_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text="Client hardware / device identifier",
+    )
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Whether this device token is currently active and valid",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        verbose_name = "FCM Device"
+        verbose_name_plural = "FCM Devices"
+
+    def __str__(self):
+        return f"FCMDevice({self.user.username} - {self.device_type} - active={self.is_active})"
 
 
+class Examination(models.Model):
+    """
+    Academic examination event (e.g. Mid-Term, Final, Internal, Practical) for a Semester.
+    """
+
+    class ExamType(models.TextChoices):
+        INTERNAL = "INTERNAL", "Internal"
+        MIDTERM = "MIDTERM", "Mid-Term"
+        FINAL = "FINAL", "Final"
+        PRACTICAL = "PRACTICAL", "Practical"
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        PUBLISHED = "PUBLISHED", "Published"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=150)
+    exam_type = models.CharField(max_length=15, choices=ExamType.choices, default=ExamType.FINAL)
+    semester = models.ForeignKey(
+        Semester, on_delete=models.CASCADE, related_name="examinations"
+    )
+    academic_year = models.CharField(max_length=9, validators=[validate_academic_year])
+    start_date = models.DateField()
+    end_date = models.DateField()
+    status = models.CharField(max_length=15, choices=Status.choices, default=Status.DRAFT)
+    created_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="created_examinations"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-start_date", "name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.semester} - {self.academic_year})"
+
+
+class ExamSchedule(models.Model):
+    """
+    Subject-level examination timetable entry within an Examination.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    examination = models.ForeignKey(
+        Examination, on_delete=models.CASCADE, related_name="schedules"
+    )
+    subject = models.ForeignKey(
+        Subject, on_delete=models.CASCADE, related_name="exam_schedules"
+    )
+    exam_date = models.DateField()
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    classroom = models.ForeignKey(
+        Classroom, on_delete=models.SET_NULL, null=True, blank=True, related_name="exam_schedules"
+    )
+    laboratory = models.ForeignKey(
+        Laboratory, on_delete=models.SET_NULL, null=True, blank=True, related_name="exam_schedules"
+    )
+    max_marks = models.PositiveIntegerField(default=100, validators=[MinValueValidator(1)])
+    passing_marks = models.PositiveIntegerField(default=40, validators=[MinValueValidator(0)])
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["exam_date", "start_time"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["examination", "subject"],
+                name="unique_exam_subject_schedule",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.examination.name} - {self.subject.code} ({self.exam_date})"
+
+
+class StudentMark(models.Model):
+    """
+    Subject-wise marks for a student in an ExamSchedule.
+    Teachers enter/edit marks and publish independently; students only see PUBLISHED marks.
+    """
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        PUBLISHED = "PUBLISHED", "Published"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    exam_schedule = models.ForeignKey(
+        ExamSchedule, on_delete=models.CASCADE, related_name="marks"
+    )
+    student = models.ForeignKey(
+        "accounts.StudentProfile", on_delete=models.CASCADE, related_name="marks"
+    )
+    marks_obtained = models.DecimalField(
+        max_digits=6, decimal_places=2, default=Decimal("0.00"), validators=[MinValueValidator(Decimal("0.00"))]
+    )
+    is_absent = models.BooleanField(default=False)
+    remarks = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(max_length=15, choices=Status.choices, default=Status.DRAFT)
+    entered_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="entered_marks"
+    )
+    published_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="published_marks"
+    )
+    published_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["student__roll_number", "exam_schedule__exam_date"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["exam_schedule", "student"],
+                name="unique_exam_schedule_student_mark",
+            ),
+        ]
+
+    @property
+    def grade(self) -> str:
+        if self.is_absent:
+            return "AB"
+        max_m = self.exam_schedule.max_marks or 100
+        pct = (float(self.marks_obtained) / float(max_m)) * 100.0
+        if pct >= 90:
+            return "O"
+        if pct >= 80:
+            return "A+"
+        if pct >= 70:
+            return "A"
+        if pct >= 60:
+            return "B+"
+        if pct >= 50:
+            return "B"
+        if float(self.marks_obtained) >= float(self.exam_schedule.passing_marks):
+            return "C"
+        return "F"
+
+    @property
+    def is_pass(self) -> bool:
+        if self.is_absent:
+            return False
+        return float(self.marks_obtained) >= float(self.exam_schedule.passing_marks)
+
+    def __str__(self):
+        return f"{self.student.student_code} | {self.exam_schedule.subject.code}: {self.marks_obtained} [{self.status}]"
+
+
+class MarksAuditLog(models.Model):
+    """
+    Immutable audit log for marks entry, edits, and publication.
+    """
+
+    class Action(models.TextChoices):
+        CREATED = "CREATED", "Created"
+        UPDATED = "UPDATED", "Updated"
+        PUBLISHED = "PUBLISHED", "Published"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    student_mark = models.ForeignKey(
+        StudentMark, on_delete=models.CASCADE, related_name="audit_logs"
+    )
+    action = models.CharField(max_length=15, choices=Action.choices)
+    old_marks = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    new_marks = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    old_status = models.CharField(max_length=15, blank=True, default="")
+    new_status = models.CharField(max_length=15, blank=True, default="")
+    changed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="marks_audit_logs"
+    )
+    reason = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.action} | {self.student_mark_id} by {self.changed_by_id}"
