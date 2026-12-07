@@ -1,0 +1,68 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Exam Timetables | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Exam Timetables{% endblock %}
+
+{% block content %}
+<div class="space-y-6 w-full">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-lg font-bold text-slate-900">Examination Timetables</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Manage examination schedules, statuses, and subject exam dates.</p>
+        </div>
+        <a href="{% url 'staff:academic_monitoring' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+            <span>Academic Monitor</span>
+        </a>
+    </div>
+
+    <form method="get" class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs grid grid-cols-1 md:grid-cols-4 gap-3">
+        <input type="text" name="q" value="{{ q }}" placeholder="Search examination..." class="px-3.5 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+        <select name="status" class="px-3.5 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Statuses</option>
+            {% for val, label in status_choices %}
+                <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <select name="exam_type" class="px-3.5 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Exam Types</option>
+            {% for val, label in type_choices %}
+                <option value="{{ val }}" {% if exam_type_filter == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">Filter</button>
+    </form>
+
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-x-auto">
+        <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] font-bold">
+                <tr>
+                    <th class="px-4 py-3">Examination</th>
+                    <th class="px-4 py-3">Semester</th>
+                    <th class="px-4 py-3">Type</th>
+                    <th class="px-4 py-3">Status</th>
+                    <th class="px-4 py-3">Scheduled Subjects</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                {% for exam in examinations %}
+                <tr class="hover:bg-slate-50/70">
+                    <td class="px-4 py-3 font-semibold text-slate-900">{{ exam.name }}</td>
+                    <td class="px-4 py-3 text-slate-600">{{ exam.semester }}</td>
+                    <td class="px-4 py-3 text-slate-600">{{ exam.get_exam_type_display }}</td>
+                    <td class="px-4 py-3">
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if exam.status == 'PUBLISHED' %}bg-emerald-100 text-emerald-700{% else %}bg-amber-100 text-amber-800{% endif %}">
+                            {{ exam.status }}
+                        </span>
+                    </td>
+                    <td class="px-4 py-3 text-slate-600">{{ exam.schedules.count }}</td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5" class="px-4 py-8 text-center text-slate-400">No examination timetables found.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
