@@ -16,11 +16,15 @@ from academics.models import (
     Classroom,
     Department,
     Division,
+    Examination,
+    ExamSchedule,
     Laboratory,
+    MarksAuditLog,
     PracticalBatch,
     Program,
     Semester,
     SlotReschedule,
+    StudentMark,
     Subject,
     TeacherAvailability,
     TeacherLeave,
@@ -248,6 +252,27 @@ class TeacherListView(StaffRequiredMixin, View):
         return render(request, self.template_name, context)
 
 
+def _teacher_form_context():
+    default_designations = [
+        "Professor",
+        "Associate Professor",
+        "Assistant Professor",
+        "Lecturer",
+        "Visiting Faculty",
+        "Head of Department",
+    ]
+    existing_designations = list(
+        TeacherProfile.objects.exclude(designation__isnull=True)
+        .exclude(designation__exact="")
+        .values_list("designation", flat=True)
+        .distinct()
+    )
+    return {
+        "departments": Department.objects.all().order_by("name"),
+        "designations": sorted(set(default_designations) | set(existing_designations)),
+    }
+
+
 class TeacherCreateView(StaffRequiredMixin, View):
     """
     Handles creating a new Teacher user account and faculty profile.
@@ -257,7 +282,11 @@ class TeacherCreateView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         form = TeacherCreateForm()
-        return render(request, self.template_name, {"form": form, "is_edit": False})
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "is_edit": False, **_teacher_form_context()},
+        )
 
     def post(self, request, *args, **kwargs):
         form = TeacherCreateForm(data=request.POST)
@@ -265,7 +294,11 @@ class TeacherCreateView(StaffRequiredMixin, View):
             teacher = form.save()
             messages.success(request, "Teacher created successfully.")
             return redirect("staff:teacher_detail", id=teacher.id)
-        return render(request, self.template_name, {"form": form, "is_edit": False})
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "is_edit": False, **_teacher_form_context()},
+        )
 
 
 class TeacherEditView(StaffRequiredMixin, View):
@@ -283,7 +316,7 @@ class TeacherEditView(StaffRequiredMixin, View):
         return render(
             request,
             self.template_name,
-            {"form": form, "teacher": teacher, "is_edit": True},
+            {"form": form, "teacher": teacher, "is_edit": True, **_teacher_form_context()},
         )
 
     def post(self, request, id, *args, **kwargs):
@@ -298,7 +331,7 @@ class TeacherEditView(StaffRequiredMixin, View):
         return render(
             request,
             self.template_name,
-            {"form": form, "teacher": teacher, "is_edit": True},
+            {"form": form, "teacher": teacher, "is_edit": True, **_teacher_form_context()},
         )
 
 
@@ -2093,6 +2126,42 @@ class TimetableCreateView(StaffRequiredMixin, View):
         return render(request, self.template_name, {"form": form})
 
 
+class ExamTimetableListView(StaffRequiredMixin, View):
+    """
+    Staff listing page for Examination Timetables reusing Examination and ExamSchedule models.
+    """
+
+    template_name = "staff/timetables/exam_list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Examination
+
+        q = request.GET.get("q", "").strip()
+        status_filter = request.GET.get("status", "").strip()
+        exam_type_filter = request.GET.get("exam_type", "").strip()
+
+        exams = Examination.objects.select_related("semester", "semester__program").prefetch_related("schedules").order_by("-created_at")
+        if q:
+            exams = exams.filter(name__icontains=q)
+        if status_filter:
+            exams = exams.filter(status=status_filter)
+        if exam_type_filter:
+            exams = exams.filter(exam_type=exam_type_filter)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "examinations": exams,
+                "q": q,
+                "status_filter": status_filter,
+                "exam_type_filter": exam_type_filter,
+                "status_choices": Examination.Status.choices,
+                "type_choices": Examination.ExamType.choices,
+            },
+        )
+
+
 class TimetableDetailView(StaffRequiredMixin, View):
     """
     Renders weekly grid (Monday–Saturday) showing time-slot matrix,
@@ -2178,6 +2247,14 @@ class TimetableDetailView(StaffRequiredMixin, View):
         ).count()
 
         divisions = Division.objects.filter(semester=timetable.semester).order_by("name")
+        from academics.models import Classroom, Laboratory, TeacherSubject
+        quick_assignments = list(
+            TeacherSubject.objects.filter(subject__program=timetable.semester.program)
+            .select_related("teacher", "teacher__user", "subject")
+            .order_by("subject__code")
+        )
+        quick_classrooms = list(Classroom.objects.filter(status=Classroom.Status.AVAILABLE).order_by("room_number"))
+        quick_laboratories = list(Laboratory.objects.filter(status=Laboratory.Status.AVAILABLE).order_by("lab_number"))
 
         # Other versions of this semester
         other_versions = Timetable.objects.filter(
@@ -2328,7 +2405,6 @@ class TimetableGenerateView(StaffRequiredMixin, View):
     Staff screen for launching the AI Timetable Generation service.
     Can be invoked with a pre-selected timetable/semester or standalone.
     """
-
     template_name = "staff/timetables/generate.html"
 
     def get(self, request, *args, **kwargs):
@@ -2511,24 +2587,73 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 optimization=opt_config,
             )
 
-            service = TimetableGenerationService(
-                semester_id=semester.id,
-                academic_year=academic_year,
-                created_by=request.user,
-                config=solver_config,
-                constraints=all_constraints,
-                division_id=division.id if division else None,
-            )
-            result = service.generate()
+            try:
+                service = TimetableGenerationService(
+                    semester_id=semester.id,
+                    academic_year=academic_year,
+                    created_by=request.user,
+                    config=solver_config,
+                    constraints=all_constraints,
+                    division_id=division.id if division else None,
+                )
+                result = service.generate()
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).exception("Timetable generation failed unexpectedly")
+                messages.error(request, f"Timetable generation error: {exc}")
+                return render(
+                    request,
+                    self.template_name,
+                    {
+                        "form": form,
+                        "generation_failed": True,
+                        "errors": [str(exc)],
+                        "conflicts": [],
+                        "interpreted_constraints": all_constraints,
+                    },
+                )
 
             status_res = result.get("status")
             if status_res in (TimetableSolver.STATUS_OPTIMAL, TimetableSolver.STATUS_FEASIBLE):
                 new_tt_id = result.get("timetable_id")
+                generated_tt = Timetable.objects.select_related(
+                    "semester", "semester__program"
+                ).get(id=new_tt_id)
+                generated_slots = list(
+                    TimetableSlot.objects.filter(timetable=generated_tt)
+                    .select_related(
+                        "division", "batch", "subject", "teacher", "teacher__user", "classroom", "laboratory"
+                    )
+                    .order_by("start_time", "division__name")
+                )
+                preview_days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+                slots_by_day = {d: [] for d in preview_days}
+                for slot in generated_slots:
+                    if slot.day in slots_by_day:
+                        slots_by_day[slot.day].append(slot)
+                from academics.services.timetable_completeness import validate_timetable_completeness
+                completeness = validate_timetable_completeness(generated_tt)
                 messages.success(
                     request,
-                    f"Timetable generated successfully ({status_res})! Created {result.get('total_slots', 0)} slots."
+                    f"Timetable {generated_tt.id} generated successfully ({status_res})! Created {result.get('total_slots', len(generated_slots))} slots."
                 )
-                return redirect("staff:timetable_detail", id=new_tt_id)
+                return render(
+                    request,
+                    self.template_name,
+                    {
+                        "form": form,
+                        "generated_timetable": generated_tt,
+                        "generated_slots": generated_slots,
+                        "slots_by_day": slots_by_day,
+                        "preview_days": preview_days,
+                        "total_slots": result.get("total_slots", len(generated_slots)),
+                        "solver_status": status_res,
+                        "quality_score": result.get("quality_score"),
+                        "conflicts": result.get("conflicts", []),
+                        "completeness": completeness,
+                        "interpreted_constraints": all_constraints,
+                    },
+                )
             else:
                 errors = result.get("errors", ["Infeasible timetable."])
                 conflicts = result.get("conflicts", [])
@@ -2642,6 +2767,48 @@ class TimetableConflictListView(StaffRequiredMixin, View):
         return redirect(redirect_url)
 
 
+class AcademicMonitoringView(StaffRequiredMixin, View):
+    """
+    Staff college-wide academic monitoring:
+    - Teachers & assigned subjects
+    - Divisions & student counts
+    - Published and unpublished marks
+    - Teacher-wise publication & marks audit history
+    """
+
+    template_name = "staff/academics/monitoring.html"
+
+    def get(self, request, *args, **kwargs):
+        teacher_assignments = TeacherSubject.objects.select_related(
+            "teacher__user", "subject", "subject__program"
+        ).order_by("teacher__employee_code", "subject__code")
+
+        examinations = Examination.objects.select_related("semester", "semester__program").order_by("-start_date")
+        marks_qs = StudentMark.objects.select_related(
+            "exam_schedule__examination",
+            "exam_schedule__subject",
+            "student__user",
+            "student__division",
+            "entered_by",
+            "published_by",
+        ).order_by("-updated_at")[:50]
+
+        audit_logs = MarksAuditLog.objects.select_related(
+            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
+        ).order_by("-created_at")[:30]
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "teacher_assignments": teacher_assignments,
+                "examinations": examinations,
+                "marks": marks_qs,
+                "audit_logs": audit_logs,
+            },
+        )
+
+
 class TimetableOptimizeView(StaffRequiredMixin, View):
     """
     Staff action to safely optimize an existing timetable into a new GENERATED draft version
@@ -2671,6 +2838,151 @@ class TimetableOptimizeView(StaffRequiredMixin, View):
             return redirect("staff:timetable_detail", id=timetable.id)
 
 
+class TimetableSlotQuickCreateView(StaffRequiredMixin, View):
+    """
+    In-grid AJAX endpoint for creating a TimetableSlot directly from an empty grid cell,
+    reusing TimetableSlotForm and enforcing existing TeacherSubject assignments.
+    """
+
+    def post(self, request, timetable_id, *args, **kwargs):
+        from academics.models import TeacherSubject
+
+        timetable = get_object_or_404(Timetable, id=timetable_id)
+        if timetable.status == Timetable.Status.PUBLISHED:
+            return JsonResponse(
+                {"success": False, "error": "Published timetables cannot be modified directly."},
+                status=400,
+            )
+
+        form = TimetableSlotForm(timetable=timetable, data=request.POST)
+        if not form.is_valid():
+            return JsonResponse({"success": False, "errors": form.errors}, status=400)
+
+        teacher = form.cleaned_data.get("teacher")
+        subject = form.cleaned_data.get("subject")
+        if teacher and subject and not TeacherSubject.objects.filter(teacher=teacher, subject=subject).exists():
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": f"{teacher} is not assigned to teach {subject.code} ({subject.name}).",
+                },
+                status=400,
+            )
+
+        slot = form.save(commit=False)
+        slot.timetable = timetable
+        slot.save()
+
+        try:
+            TimetableHistoryService.log_slot_created(slot, changed_by=request.user)
+        except Exception:
+            pass
+
+        return JsonResponse(
+            {
+                "success": True,
+                "slot_id": str(slot.id),
+                "day": slot.day,
+                "start_time": slot.start_time.strftime("%H:%M:%S"),
+                "end_time": slot.end_time.strftime("%H:%M:%S"),
+            }
+        )
+
+
+class TimetableSlotMoveView(StaffRequiredMixin, View):
+    """
+    Validates and persists a drag-and-drop TimetableSlot move within a draft timetable.
+    """
+
+    def post(self, request, timetable_id, slot_id, *args, **kwargs):
+        import json
+        from datetime import datetime
+
+        timetable = get_object_or_404(Timetable, id=timetable_id)
+        slot = get_object_or_404(
+            TimetableSlot.objects.select_related("teacher", "division", "classroom", "laboratory", "subject"),
+            id=slot_id,
+            timetable=timetable,
+        )
+
+        if timetable.status == Timetable.Status.PUBLISHED:
+            return JsonResponse(
+                {"success": False, "error": "Published timetables cannot be modified directly. Create or optimize a draft."},
+                status=400,
+            )
+
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        new_day = str(payload.get("day", "")).strip().upper()
+        valid_days = {"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"}
+        if new_day not in valid_days:
+            return JsonResponse({"success": False, "error": f"Invalid day '{new_day}'."}, status=400)
+
+        def _parse_time(val):
+            for fmt in ("%H:%M:%S", "%H:%M"):
+                try:
+                    return datetime.strptime(str(val).strip(), fmt).time()
+                except ValueError:
+                    continue
+            return None
+
+        new_start = _parse_time(payload.get("start_time"))
+        new_end = _parse_time(payload.get("end_time"))
+        if not new_start or not new_end or new_start >= new_end:
+            return JsonResponse({"success": False, "error": "Invalid start or end time."}, status=400)
+
+        overlapping = TimetableSlot.objects.filter(
+            timetable=timetable,
+            day=new_day,
+            start_time__lt=new_end,
+            end_time__gt=new_start,
+        ).exclude(pk=slot.pk)
+
+        if overlapping.filter(teacher=slot.teacher).exists():
+            return JsonResponse(
+                {"success": False, "error": f"Teacher Clash: {slot.teacher} is already scheduled on {new_day} at this time."},
+                status=400,
+            )
+        if overlapping.filter(division=slot.division).exists():
+            return JsonResponse(
+                {"success": False, "error": f"Division Clash: {slot.division.name} already has a class on {new_day} at this time."},
+                status=400,
+            )
+        if slot.classroom and overlapping.filter(classroom=slot.classroom).exists():
+            return JsonResponse(
+                {"success": False, "error": f"Classroom Clash: Room {slot.classroom.room_number} is already booked on {new_day} at this time."},
+                status=400,
+            )
+        if slot.laboratory and overlapping.filter(laboratory=slot.laboratory).exists():
+            return JsonResponse(
+                {"success": False, "error": f"Laboratory Clash: Lab {slot.laboratory.lab_number} is already booked on {new_day} at this time."},
+                status=400,
+            )
+
+        slot.day = new_day
+        slot.start_time = new_start
+        slot.end_time = new_end
+        slot.save(update_fields=["day", "start_time", "end_time", "updated_at"])
+
+        try:
+            TimetableHistoryService.log_slot_updated(slot, changed_by=request.user)
+        except Exception:
+            pass
+
+        return JsonResponse(
+            {
+                "success": True,
+                "slot_id": str(slot.id),
+                "day": new_day,
+                "start_time": new_start.strftime("%H:%M:%S"),
+                "end_time": new_end.strftime("%H:%M:%S"),
+            }
+        )
+
+
 class TimetablePublishView(StaffRequiredMixin, View):
     """
     Publishes a Timetable, atomically archiving prior published versions for the semester & academic year.
@@ -2686,6 +2998,16 @@ class TimetablePublishView(StaffRequiredMixin, View):
         # Ensure timetable has slots
         if not timetable.slots.exists():
             messages.error(request, "Cannot publish a timetable with no scheduled slots.")
+            return redirect("staff:timetable_detail", id=timetable.id)
+
+        from academics.services.timetable_completeness import validate_timetable_completeness
+        completeness = validate_timetable_completeness(timetable)
+        if not completeness["is_complete"]:
+            messages.error(
+                request,
+                f"Cannot publish incomplete timetable ({completeness['total_scheduled']}/{completeness['total_required']} required slots). "
+                + "; ".join(completeness["issues"][:3]),
+            )
             return redirect("staff:timetable_detail", id=timetable.id)
 
         with transaction.atomic():
@@ -2867,6 +3189,48 @@ class SubstitutionManageView(StaffRequiredMixin, View):
         return redirect(redirect_url)
 
 
+class AcademicMonitoringView(StaffRequiredMixin, View):
+    """
+    Staff college-wide academic monitoring:
+    - Teachers & assigned subjects
+    - Divisions & student counts
+    - Published and unpublished marks
+    - Teacher-wise publication & marks audit history
+    """
+
+    template_name = "staff/academics/monitoring.html"
+
+    def get(self, request, *args, **kwargs):
+        teacher_assignments = TeacherSubject.objects.select_related(
+            "teacher__user", "subject", "subject__program"
+        ).order_by("teacher__employee_code", "subject__code")
+
+        examinations = Examination.objects.select_related("semester", "semester__program").order_by("-start_date")
+        marks_qs = StudentMark.objects.select_related(
+            "exam_schedule__examination",
+            "exam_schedule__subject",
+            "student__user",
+            "student__division",
+            "entered_by",
+            "published_by",
+        ).order_by("-updated_at")[:50]
+
+        audit_logs = MarksAuditLog.objects.select_related(
+            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
+        ).order_by("-created_at")[:30]
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "teacher_assignments": teacher_assignments,
+                "examinations": examinations,
+                "marks": marks_qs,
+                "audit_logs": audit_logs,
+            },
+        )
+
+
 class ReschedulingManageView(StaffRequiredMixin, View):
     """
     Staff screen for inspecting a published timetable slot, reviewing ranked
@@ -2957,6 +3321,48 @@ class ReschedulingManageView(StaffRequiredMixin, View):
         if slot_id:
             redirect_url = f"{redirect_url}?slot={slot_id}"
         return redirect(redirect_url)
+
+
+class AcademicMonitoringView(StaffRequiredMixin, View):
+    """
+    Staff college-wide academic monitoring:
+    - Teachers & assigned subjects
+    - Divisions & student counts
+    - Published and unpublished marks
+    - Teacher-wise publication & marks audit history
+    """
+
+    template_name = "staff/academics/monitoring.html"
+
+    def get(self, request, *args, **kwargs):
+        teacher_assignments = TeacherSubject.objects.select_related(
+            "teacher__user", "subject", "subject__program"
+        ).order_by("teacher__employee_code", "subject__code")
+
+        examinations = Examination.objects.select_related("semester", "semester__program").order_by("-start_date")
+        marks_qs = StudentMark.objects.select_related(
+            "exam_schedule__examination",
+            "exam_schedule__subject",
+            "student__user",
+            "student__division",
+            "entered_by",
+            "published_by",
+        ).order_by("-updated_at")[:50]
+
+        audit_logs = MarksAuditLog.objects.select_related(
+            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
+        ).order_by("-created_at")[:30]
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "teacher_assignments": teacher_assignments,
+                "examinations": examinations,
+                "marks": marks_qs,
+                "audit_logs": audit_logs,
+            },
+        )
 
 
 

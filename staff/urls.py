@@ -9,6 +9,7 @@ from .views import (
     AcademicDivisionCreateView,
     AcademicDivisionEditView,
     AcademicDivisionListView,
+    AcademicMonitoringView,
     AcademicProgramCreateView,
     AcademicProgramEditView,
     AcademicProgramListView,
@@ -57,10 +58,13 @@ from .views import (
     TimetableDetailView,
     TimetableGenerateView,
     TimetableListView,
+    ExamTimetableListView,
     TimetableOptimizeView,
     TimetablePublishView,
     TimetableSlotCreateView,
     TimetableSlotDeleteView,
+    TimetableSlotMoveView,
+    TimetableSlotQuickCreateView,
     TimetableSlotEditView,
     TimetableVersionHistoryView,
 )
@@ -141,6 +145,7 @@ urlpatterns = [
 
     # Timetable Management Routes
     path("timetables/", TimetableListView.as_view(), name="timetables"),
+    path("timetables/exams/", ExamTimetableListView.as_view(), name="exam_timetables"),
     path("timetables/create/", TimetableCreateView.as_view(), name="timetable_create"),
     path("timetables/generate/", TimetableGenerateView.as_view(), name="timetable_generate"),
     path("timetables/conflicts/", TimetableConflictListView.as_view(), name="timetable_conflicts"),
@@ -154,10 +159,13 @@ urlpatterns = [
     path("timetables/<uuid:timetable_id>/slots/create/", TimetableSlotCreateView.as_view(), name="timetable_slot_create"),
     path("timetables/<uuid:timetable_id>/slots/<uuid:slot_id>/edit/", TimetableSlotEditView.as_view(), name="timetable_slot_edit"),
     path("timetables/<uuid:timetable_id>/slots/<uuid:slot_id>/delete/", TimetableSlotDeleteView.as_view(), name="timetable_slot_delete"),
+    path("timetables/<uuid:timetable_id>/slots/<uuid:slot_id>/move/", TimetableSlotMoveView.as_view(), name="timetable_slot_move"),
+    path("timetables/<uuid:timetable_id>/slots/quick-create/", TimetableSlotQuickCreateView.as_view(), name="timetable_slot_quick_create"),
 
     # Substitutions & Rescheduling
     path("substitutions/", SubstitutionManageView.as_view(), name="substitutions"),
     path("rescheduling/", ReschedulingManageView.as_view(), name="rescheduling"),
+    path("academic/monitoring/", AcademicMonitoringView.as_view(), name="academic_monitoring"),
 ]
 
 
