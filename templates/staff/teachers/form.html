@@ -408,6 +408,118 @@
                 </div>
             </div>
 
+            {% if is_edit %}
+            <!-- SECTION: SUBJECT ASSIGNMENTS -->
+            <div class="pt-6 border-t border-slate-100 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400">Subject Assignments</h3>
+                        <p class="text-[11px] text-slate-500 mt-0.5">Manage subjects this teacher can teach, with optional Division and Academic Year scope.</p>
+                    </div>
+                    <button type="button" onclick="addTeacherAssignmentRow()" class="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition cursor-pointer">
+                        + Add Subject Assignment
+                    </button>
+                </div>
+
+                {% if assignment_errors %}
+                <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 space-y-1">
+                    {% for err in assignment_errors %}
+                        <div>{{ err }}</div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+
+                <input type="hidden" name="assignments_json" id="assignmentsJsonInput">
+                <div id="teacherAssignmentsContainer" class="space-y-2.5"></div>
+            </div>
+
+            <script id="initial-assignments-data" type="application/json">{{ assignments_json|default:"[]"|safe }}</script>
+            <script>
+            var teacherAssignments = [];
+            try {
+                teacherAssignments = JSON.parse(document.getElementById('initial-assignments-data').textContent || '[]');
+            } catch (e) {
+                teacherAssignments = [];
+            }
+            var subjectOptionsHtml = '<option value="">Select Subject...</option>' +
+                '{% for s in assignment_subjects %}<option value="{{ s.id }}">{{ s.code }} - {{ s.name|escapejs }}</option>{% endfor %}';
+            var divisionOptionsHtml = '<option value="" data-ay="">All Divisions (Optional)</option>' +
+                '{% for d in assignment_divisions %}<option value="{{ d.id }}" data-ay="{{ d.semester.academic_year|escapejs }}">{{ d.semester.program.code }} Sem {{ d.semester.number }} - {{ d.name|escapejs }}</option>{% endfor %}';
+
+            function getAssignmentScopeLabel(row) {
+                if (row.division_id && row.academic_year) return 'Division + Academic Year';
+                if (row.division_id) return 'Division Only';
+                return 'Global';
+            }
+
+            function syncAssignmentsHidden() {
+                var inp = document.getElementById('assignmentsJsonInput');
+                if (inp) inp.value = JSON.stringify(teacherAssignments);
+            }
+
+            function addTeacherAssignmentRow() {
+                teacherAssignments.push({ id: '', subject_id: '', division_id: '', academic_year: '' });
+                renderTeacherAssignments();
+            }
+
+            function removeTeacherAssignmentRow(idx) {
+                teacherAssignments.splice(idx, 1);
+                renderTeacherAssignments();
+            }
+
+            function onDivisionSelectChange(idx, sel) {
+                var row = teacherAssignments[idx];
+                row.division_id = sel.value;
+                var opt = sel.options[sel.selectedIndex];
+                var ay = opt ? (opt.getAttribute('data-ay') || '') : '';
+                if (!row.manualAy) {
+                    row.academic_year = sel.value ? ay : '';
+                }
+                renderTeacherAssignments();
+            }
+
+            function renderTeacherAssignments() {
+                var container = document.getElementById('teacherAssignmentsContainer');
+                if (!container) return;
+                syncAssignmentsHidden();
+                if (!teacherAssignments.length) {
+                    container.innerHTML = '<div class="text-xs text-slate-400 p-3 rounded-xl border border-dashed border-slate-200">No subjects assigned yet. Click "+ Add Subject Assignment" to assign a subject.</div>';
+                    return;
+                }
+                container.innerHTML = teacherAssignments.map(function (row, idx) {
+                    var scope = getAssignmentScopeLabel(row);
+                    return '<div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">' +
+                        '<div class="md:col-span-4">' +
+                            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Subject</label>' +
+                            '<select onchange="teacherAssignments[' + idx + '].subject_id=this.value;syncAssignmentsHidden()" class="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white" data-selected="' + (row.subject_id || '') + '">' + subjectOptionsHtml + '</select>' +
+                        '</div>' +
+                        '<div class="md:col-span-4">' +
+                            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Division (optional)</label>' +
+                            '<select onchange="onDivisionSelectChange(' + idx + ', this)" class="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white" data-selected="' + (row.division_id || '') + '">' + divisionOptionsHtml + '</select>' +
+                        '</div>' +
+                        '<div class="md:col-span-2">' +
+                            '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Academic Year</label>' +
+                            '<input type="text" value="' + (row.academic_year || '') + '" placeholder="e.g. 2026-2027" onchange="teacherAssignments[' + idx + '].academic_year=this.value.trim();teacherAssignments[' + idx + '].manualAy=true;renderTeacherAssignments()" class="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white">' +
+                        '</div>' +
+                        '<div class="md:col-span-2 flex items-center justify-between gap-2">' +
+                            '<span class="px-2 py-1 rounded-md bg-indigo-50 text-indigo-700 text-[10px] font-semibold whitespace-nowrap">' + scope + '</span>' +
+                            '<button type="button" onclick="removeTeacherAssignmentRow(' + idx + ')" class="text-rose-600 hover:underline text-xs font-semibold">Remove</button>' +
+                        '</div>' +
+                    '</div>';
+                }).join('');
+                container.querySelectorAll('select[data-selected]').forEach(function (sel) {
+                    sel.value = sel.getAttribute('data-selected') || '';
+                });
+            }
+
+            document.addEventListener('DOMContentLoaded', function () {
+                renderTeacherAssignments();
+                var f = document.getElementById('teacherForm');
+                if (f) f.addEventListener('submit', syncAssignmentsHidden);
+            });
+            </script>
+            {% endif %}
+
             <!-- Action Buttons -->
             <div class="pt-6 border-t border-slate-100 flex items-center justify-end gap-3">
                 <a href="{% if is_edit %}{% url 'staff:teacher_detail' id=teacher.id %}{% else %}{% url 'staff:teachers' %}{% endif %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition">
