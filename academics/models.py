@@ -151,6 +151,12 @@ class Semester(models.Model):
         validators=[validate_academic_year],
         help_text="Academic session in 'YYYY-YYYY' format (e.g., 2025-2026)",
     )
+    subjects = models.ManyToManyField(
+        "Subject",
+        blank=True,
+        related_name="semesters",
+        help_text="Subjects offered in this semester",
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -229,8 +235,11 @@ class Division(models.Model):
 
     def clean(self):
         super().clean()
-        if self.name:
-            self.name = validate_non_empty_name(self.name, "Division name")
+        if self.name is not None:
+            cleaned_name = " ".join(str(self.name).split())
+            if not cleaned_name:
+                raise ValidationError({"name": "Division name cannot be empty."})
+            self.name = cleaned_name
         if self.capacity is not None and self.capacity <= 0:
             raise ValidationError({"capacity": "Capacity must be a positive integer."})
 
@@ -437,6 +446,21 @@ class TeacherSubject(models.Model):
         related_name="teacher_subjects",
         help_text="Assigned subject",
     )
+    division = models.ForeignKey(
+        Division,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="teacher_subjects",
+        help_text="Optional division scope",
+    )
+    academic_year = models.CharField(
+        max_length=9,
+        null=True,
+        blank=True,
+        validators=[validate_academic_year],
+        help_text="Optional academic year scope",
+    )
     priority = models.PositiveSmallIntegerField(
         default=1,
         validators=[MinValueValidator(1)],
@@ -452,7 +476,18 @@ class TeacherSubject(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["teacher", "subject"],
-                name="unique_teacher_subject_assignment",
+                condition=models.Q(division__isnull=True, academic_year__isnull=True),
+                name="unique_teacher_subject_general",
+            ),
+            models.UniqueConstraint(
+                fields=["teacher", "subject", "division"],
+                condition=models.Q(division__isnull=False, academic_year__isnull=True),
+                name="unique_teacher_subject_div_only",
+            ),
+            models.UniqueConstraint(
+                fields=["teacher", "subject", "division", "academic_year"],
+                condition=models.Q(division__isnull=False, academic_year__isnull=False),
+                name="unique_teacher_subject_scoped",
             ),
         ]
 
@@ -1704,3 +1739,41 @@ class MarksAuditLog(models.Model):
 
     def __str__(self):
         return f"{self.action} | {self.student_mark_id} by {self.changed_by_id}"
+
+
+def _default_working_days():
+    return ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+
+
+class ProgramScheduleConfig(models.Model):
+    """Per-program fixed schedule configuration."""
+
+    DEFAULT_WORKING_DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    program = models.OneToOneField(
+        Program,
+        on_delete=models.CASCADE,
+        related_name="schedule_config",
+    )
+    working_days = models.JSONField(default=list)
+    daily_start_time = models.TimeField(default="09:00:00")
+    daily_end_time = models.TimeField(default="17:00:00")
+    period_duration_minutes = models.PositiveSmallIntegerField(
+        default=60,
+        validators=[MinValueValidator(15)],
+    )
+    lunch_start = models.TimeField(null=True, blank=True)
+    lunch_end = models.TimeField(null=True, blank=True)
+    break_intervals = models.JSONField(default=list)
+    default_practical_periods = models.PositiveSmallIntegerField(
+        default=2,
+        validators=[MinValueValidator(1)],
+    )
+
+    class Meta:
+        verbose_name = "Program Schedule Configuration"
+        verbose_name_plural = "Program Schedule Configurations"
+
+    def __str__(self):
+        return f"Schedule Config ({self.program.code})"
