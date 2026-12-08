@@ -50,6 +50,7 @@ from .forms import (
     LaboratoryForm,
     PracticalBatchForm,
     ProgramForm,
+    ProgramScheduleConfigForm,
     SemesterForm,
     StaffLoginForm,
     StudentCreateForm,
@@ -249,7 +250,10 @@ class TeacherListView(StaffRequiredMixin, View):
             "inactive_teachers_count": inactive_teachers_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 def _teacher_form_context():
@@ -308,6 +312,26 @@ class TeacherEditView(StaffRequiredMixin, View):
 
     template_name = "staff/teachers/form.html"
 
+    def _assignment_context(self, teacher, submitted_json=None, assignment_errors=None):
+        if submitted_json is not None:
+            assignments_data = submitted_json
+        else:
+            assignments_data = [
+                {
+                    "id": str(ts.id),
+                    "subject_id": str(ts.subject_id),
+                    "division_id": str(ts.division_id) if ts.division_id else "",
+                    "academic_year": ts.academic_year or "",
+                }
+                for ts in TeacherSubject.objects.filter(teacher=teacher).select_related("subject", "division").order_by("subject__code")
+            ]
+        return {
+            "assignments_json": assignments_data,
+            "assignment_subjects": Subject.objects.select_related("program").all().order_by("code"),
+            "assignment_divisions": Division.objects.select_related("semester", "semester__program").all().order_by("semester__program__name", "semester__number", "name"),
+            "assignment_errors": assignment_errors or [],
+        }
+
     def get(self, request, id, *args, **kwargs):
         teacher = get_object_or_404(
             TeacherProfile.objects.select_related("user", "department"), id=id
@@ -316,22 +340,75 @@ class TeacherEditView(StaffRequiredMixin, View):
         return render(
             request,
             self.template_name,
-            {"form": form, "teacher": teacher, "is_edit": True, **_teacher_form_context()},
+            {"form": form, "teacher": teacher, "is_edit": True, **_teacher_form_context(), **self._assignment_context(teacher)},
         )
 
     def post(self, request, id, *args, **kwargs):
+        import json
+        from django.db import transaction
+
         teacher = get_object_or_404(
             TeacherProfile.objects.select_related("user", "department"), id=id
         )
         form = TeacherEditForm(teacher=teacher, data=request.POST)
-        if form.is_valid():
-            teacher = form.save()
-            messages.success(request, "Teacher updated successfully.")
-            return redirect("staff:teacher_detail", id=teacher.id)
+        raw_assignments = request.POST.get("assignments_json")
+        submitted_assignments = None
+        assignment_errors = []
+
+        if raw_assignments is not None and raw_assignments.strip() != "":
+            try:
+                submitted_assignments = json.loads(raw_assignments)
+            except (ValueError, TypeError):
+                assignment_errors.append("Invalid subject assignments payload.")
+
+        if form.is_valid() and not assignment_errors:
+            try:
+                with transaction.atomic():
+                    teacher = form.save()
+                    if submitted_assignments is not None:
+                        kept_ids = []
+                        for idx, item in enumerate(submitted_assignments):
+                            ts_id = item.get("id") or None
+                            instance = None
+                            if ts_id:
+                                instance = TeacherSubject.objects.filter(id=ts_id, teacher=teacher).first()
+                                if not instance:
+                                    assignment_errors.append(f"Row {idx + 1}: Assignment does not belong to this teacher.")
+                                    raise ValueError("Assignment ownership error")
+                            ts_form = TeacherSubjectForm(
+                                data={
+                                    "teacher": str(teacher.id),
+                                    "subject": item.get("subject_id") or "",
+                                    "division": item.get("division_id") or "",
+                                    "academic_year": (item.get("academic_year") or "").strip(),
+                                    "priority": item.get("priority") or (instance.priority if instance else 1),
+                                },
+                                teacher=teacher,
+                                instance=instance,
+                            )
+                            if ts_form.is_valid():
+                                saved_ts = ts_form.save()
+                                kept_ids.append(saved_ts.id)
+                            else:
+                                for fld, errs in ts_form.errors.items():
+                                    assignment_errors.append(f"Row {idx + 1} ({fld}): {' '.join(errs)}")
+                                raise ValueError("Assignment validation error")
+                        TeacherSubject.objects.filter(teacher=teacher).exclude(id__in=kept_ids).delete()
+                messages.success(request, "Teacher updated successfully.")
+                return redirect("staff:teacher_detail", id=teacher.id)
+            except ValueError:
+                pass
+
         return render(
             request,
             self.template_name,
-            {"form": form, "teacher": teacher, "is_edit": True, **_teacher_form_context()},
+            {
+                "form": form,
+                "teacher": teacher,
+                "is_edit": True,
+                **_teacher_form_context(),
+                **self._assignment_context(teacher, submitted_json=submitted_assignments, assignment_errors=assignment_errors),
+            },
         )
 
 
@@ -366,7 +443,10 @@ class TeacherDetailView(StaffRequiredMixin, View):
             "availabilities": availabilities,
             "leaves": leaves,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class TeacherToggleStatusView(StaffRequiredMixin, View):
@@ -501,7 +581,10 @@ class StudentListView(StaffRequiredMixin, View):
             "inactive_students_count": inactive_students_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class StudentCreateView(StaffRequiredMixin, View):
@@ -618,7 +701,10 @@ class StudentDetailView(StaffRequiredMixin, View):
         context = {
             "student": student,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class StudentToggleStatusView(StaffRequiredMixin, View):
@@ -711,7 +797,10 @@ class AcademicDepartmentListView(StaffRequiredMixin, View):
             "total_departments_count": total_departments_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class AcademicDepartmentCreateView(StaffRequiredMixin, View):
@@ -807,7 +896,10 @@ class AcademicProgramListView(StaffRequiredMixin, View):
             "total_programs_count": total_programs_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class AcademicProgramCreateView(StaffRequiredMixin, View):
@@ -819,15 +911,19 @@ class AcademicProgramCreateView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         form = ProgramForm()
-        return render(request, self.template_name, {"form": form, "is_edit": False})
+        schedule_form = ProgramScheduleConfigForm()
+        return render(request, self.template_name, {"form": form, "schedule_form": schedule_form, "is_edit": False})
 
     def post(self, request, *args, **kwargs):
         form = ProgramForm(data=request.POST)
-        if form.is_valid():
-            program = form.save()
+        schedule_form = ProgramScheduleConfigForm(data=request.POST)
+        if form.is_valid() and schedule_form.is_valid():
+            with transaction.atomic():
+                program = form.save()
+                schedule_form.save(program)
             messages.success(request, f"Program '{program.name}' created successfully.")
             return redirect("staff:academic_programs")
-        return render(request, self.template_name, {"form": form, "is_edit": False})
+        return render(request, self.template_name, {"form": form, "schedule_form": schedule_form, "is_edit": False})
 
 
 class AcademicProgramEditView(StaffRequiredMixin, View):
@@ -840,16 +936,20 @@ class AcademicProgramEditView(StaffRequiredMixin, View):
     def get(self, request, id, *args, **kwargs):
         program = get_object_or_404(Program.objects.select_related("department"), id=id)
         form = ProgramForm(instance=program)
-        return render(request, self.template_name, {"form": form, "program": program, "is_edit": True})
+        schedule_form = ProgramScheduleConfigForm(instance=getattr(program, "schedule_config", None))
+        return render(request, self.template_name, {"form": form, "schedule_form": schedule_form, "program": program, "is_edit": True})
 
     def post(self, request, id, *args, **kwargs):
         program = get_object_or_404(Program.objects.select_related("department"), id=id)
         form = ProgramForm(instance=program, data=request.POST)
-        if form.is_valid():
-            program = form.save()
+        schedule_form = ProgramScheduleConfigForm(instance=getattr(program, "schedule_config", None), data=request.POST)
+        if form.is_valid() and schedule_form.is_valid():
+            with transaction.atomic():
+                program = form.save()
+                schedule_form.save(program)
             messages.success(request, f"Program '{program.name}' updated successfully.")
             return redirect("staff:academic_programs")
-        return render(request, self.template_name, {"form": form, "program": program, "is_edit": True})
+        return render(request, self.template_name, {"form": form, "schedule_form": schedule_form, "program": program, "is_edit": True})
 
 
 class AcademicSemesterListView(StaffRequiredMixin, View):
@@ -907,7 +1007,10 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
             "total_semesters_count": total_semesters_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class AcademicSemesterCreateView(StaffRequiredMixin, View):
@@ -1014,7 +1117,10 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
             "total_divisions_count": total_divisions_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class AcademicDivisionCreateView(StaffRequiredMixin, View):
@@ -1119,7 +1225,10 @@ class AcademicBatchListView(StaffRequiredMixin, View):
             "total_batches_count": total_batches_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class AcademicBatchCreateView(StaffRequiredMixin, View):
@@ -1246,7 +1355,10 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             "tutorial_count": tutorial_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class AcademicSubjectCreateView(StaffRequiredMixin, View):
@@ -1328,7 +1440,10 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
             "assigned_teachers": assigned_teachers,
             "timetable_slots": timetable_slots,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 
@@ -1337,7 +1452,309 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
 # Department -> Program -> Semester -> Division -> Practical Batch (optional)
 # ==============================================================================
 
+class AcademicSafeDeleteView(StaffRequiredMixin, View):
+    """
+    POST-only dependency-aware deletion for Academic records.
+    """
+
+    model_key = None
+
+    MODEL_MAP = {
+        "department": (Department, "staff:academic_departments"),
+        "program": (Program, "staff:academic_programs"),
+        "semester": (Semester, "staff:academic_semesters"),
+        "division": (Division, "staff:academic_divisions"),
+        "batch": (PracticalBatch, "staff:academic_batches"),
+        "subject": (Subject, "staff:academic_subjects"),
+    }
+
+    def post(self, request, id, *args, **kwargs):
+        from academics.services.safe_delete import safe_delete_academic_record
+
+        model_cls, redirect_url = self.MODEL_MAP[self.model_key]
+        obj = get_object_or_404(model_cls, id=id)
+        deleted, msg = safe_delete_academic_record(obj)
+        if deleted:
+            messages.success(request, msg)
+        else:
+            messages.error(request, msg)
+        return redirect(redirect_url)
+
+
 class AcademicStructureWizardView(StaffRequiredMixin, View):
+    """
+    Staff wizard for creating or linking Department -> Program -> Semester -> Division -> PracticalBatch.
+    """
+
+    def _handle_bulk_create(self, payload):
+        from django.db import transaction
+
+        dept_mode = payload.get("dept_mode", "select")
+        dept_id = payload.get("dept_id")
+        dept_data = payload.get("dept_data", {})
+        prog_mode = payload.get("prog_mode", "select")
+        prog_id = payload.get("prog_id")
+        prog_data = payload.get("prog_data", {})
+        semesters_payload = payload.get("semesters", [])
+
+        if not semesters_payload:
+            return JsonResponse({"success": False, "errors": {"semesters": "At least one semester is required."}}, status=400)
+
+        errors = {}
+        created_counts = {"semesters": 0, "divisions": 0, "batches": 0, "subjects": 0}
+        updated_counts = {"semesters": 0, "divisions": 0, "batches": 0, "subjects": 0}
+
+        raw_ay_start = payload.get("academic_year_start")
+        parsed_ay_start = None
+        if raw_ay_start not in (None, ""):
+            ay_str = str(raw_ay_start).strip().replace("–", "-")
+            first_part = ay_str.split("-")[0].strip()
+            if not first_part.isdigit() or len(first_part) != 4:
+                return JsonResponse({"success": False, "errors": {"academic_year_start": "Invalid starting academic year (expected e.g. 2026-2027)."}}, status=400)
+            parsed_ay_start = int(first_part)
+
+        def _compute_ay(start_yr, sem_num):
+            offset = (sem_num - 1) // 2
+            y = start_yr + offset
+            return f"{y}-{y + 1}"
+        try:
+            with transaction.atomic():
+                if dept_mode == "select":
+                    department = Department.objects.filter(id=dept_id).first()
+                    if not department:
+                        errors["dept"] = "Selected department does not exist."
+                        raise ValueError("Department error")
+                else:
+                    dept_form = DepartmentForm(data=dept_data)
+                    if dept_form.is_valid():
+                        department = dept_form.save()
+                    else:
+                        errors["dept"] = dept_form.errors
+                        raise ValueError("Department error")
+
+                if prog_mode == "select":
+                    program = Program.objects.filter(id=prog_id, department=department).first()
+                    if not program:
+                        errors["prog"] = "Selected program does not exist in this department."
+                        raise ValueError("Program error")
+                else:
+                    p_data = dict(prog_data)
+                    p_data["department"] = str(department.id)
+                    prog_form = ProgramForm(data=p_data)
+                    if prog_form.is_valid():
+                        program = prog_form.save()
+                    else:
+                        errors["prog"] = prog_form.errors
+                        raise ValueError("Program error")
+
+                raw_total_sems = payload.get("total_semesters")
+                if raw_total_sems not in (None, ""):
+                    import math
+                    try:
+                        total_sems = int(raw_total_sems)
+                    except (TypeError, ValueError):
+                        total_sems = 0
+                    if total_sems < 1:
+                        errors["total_semesters"] = "Total semesters must be at least 1."
+                        raise ValueError("Total semesters error")
+                    new_duration = max(1, math.ceil(total_sems / 2))
+                    if program.duration_years != new_duration:
+                        program.duration_years = new_duration
+                        program.save(update_fields=["duration_years"])
+
+                semester_objs_by_idx = {}
+                for s_idx, sem_item in enumerate(semesters_payload):
+                    sem_id = sem_item.get("id") or sem_item.get("sem_id")
+                    sem_mode = sem_item.get("sem_mode")
+                    if sem_id:
+                        semester = Semester.objects.filter(id=sem_id, program=program).first()
+                        if not semester:
+                            errors[f"semester_{s_idx}"] = "Selected semester does not exist for this program."
+                            raise ValueError("Semester error")
+                        s_data = dict(sem_item.get("sem_data", {}))
+                        if s_data:
+                            new_num = int(s_data.get("number", semester.number))
+                            if new_num < 1:
+                                errors[f"semester_{s_idx}"] = "Semester number must be at least 1."
+                                raise ValueError("Semester error")
+                            if s_data.get("academic_year"):
+                                new_ay = str(s_data["academic_year"]).strip()
+                            elif semester.number != new_num and parsed_ay_start is not None:
+                                new_ay = _compute_ay(parsed_ay_start, new_num)
+                            else:
+                                new_ay = semester.academic_year
+                            if semester.number != new_num or semester.academic_year != new_ay:
+                                s_data["academic_year"] = new_ay
+                                s_data["program"] = str(program.id)
+                                sem_form = SemesterForm(data=s_data, instance=semester)
+                                if sem_form.is_valid():
+                                    semester = sem_form.save()
+                                    updated_counts["semesters"] += 1
+                                else:
+                                    errors[f"semester_{s_idx}"] = sem_form.errors
+                                    raise ValueError("Semester error")
+                    elif sem_mode == "select":
+                        errors[f"semester_{s_idx}"] = "Selected semester does not exist for this program."
+                        raise ValueError("Semester error")
+                    else:
+                        s_data = dict(sem_item.get("sem_data", {}))
+                        try:
+                            sem_num = int(s_data.get("number", 0))
+                        except (TypeError, ValueError):
+                            sem_num = 0
+                        if sem_num < 1:
+                            errors[f"semester_{s_idx}"] = "Semester number must be at least 1."
+                            raise ValueError("Semester error")
+                        if not s_data.get("academic_year") and parsed_ay_start is not None:
+                            s_data["academic_year"] = _compute_ay(parsed_ay_start, sem_num)
+                        s_data["program"] = str(program.id)
+                        sem_form = SemesterForm(data=s_data)
+                        if sem_form.is_valid():
+                            semester = sem_form.save()
+                            created_counts["semesters"] += 1
+                        else:
+                            errors[f"semester_{s_idx}"] = sem_form.errors
+                            raise ValueError("Semester error")
+
+                    semester_objs_by_idx[s_idx] = semester
+                    for d_idx, div_item in enumerate(sem_item.get("divisions", [])):
+                        div_id = div_item.get("id") or div_item.get("div_id")
+                        div_mode = div_item.get("div_mode")
+                        if div_id:
+                            division = Division.objects.filter(id=div_id, semester=semester).first()
+                            if not division:
+                                errors[f"semester_{s_idx}_div_{d_idx}"] = "Selected division does not exist in this semester."
+                                raise ValueError("Division error")
+                            d_data = dict(div_item.get("div_data", {}))
+                            if d_data:
+                                new_name = str(d_data.get("name", division.name)).strip()
+                                new_cap = int(d_data.get("capacity", division.capacity))
+                                if division.name != new_name or division.capacity != new_cap:
+                                    d_data["semester"] = str(semester.id)
+                                    div_form = DivisionForm(data=d_data, instance=division)
+                                    if div_form.is_valid():
+                                        division = div_form.save()
+                                        updated_counts["divisions"] += 1
+                                    else:
+                                        errors[f"semester_{s_idx}_div_{d_idx}"] = div_form.errors
+                                        raise ValueError("Division error")
+                        elif div_mode == "select":
+                            errors[f"semester_{s_idx}_div_{d_idx}"] = "Selected division does not exist in this semester."
+                            raise ValueError("Division error")
+                        else:
+                            d_data = dict(div_item.get("div_data", {}))
+                            d_data["semester"] = str(semester.id)
+                            div_form = DivisionForm(data=d_data)
+                            if div_form.is_valid():
+                                division = div_form.save()
+                                created_counts["divisions"] += 1
+                            else:
+                                errors[f"semester_{s_idx}_div_{d_idx}"] = div_form.errors
+                                raise ValueError("Division error")
+
+                        batches = div_item.get("batches", [])
+                        if batches:
+                            batch_total = sum(int(b.get("capacity") or 0) for b in batches)
+                            if batch_total != division.capacity:
+                                errors[f"semester_{s_idx}_div_{d_idx}_batches"] = (
+                                    f"Batch capacities ({batch_total}) must equal division capacity ({division.capacity})."
+                                )
+                                raise ValueError("Batch capacity mismatch")
+                        for b_idx, batch_item in enumerate(batches):
+                            batch_id = batch_item.get("id") or batch_item.get("batch_id")
+                            b_data = dict(batch_item)
+                            b_data.pop("id", None)
+                            b_data.pop("batch_id", None)
+                            b_data["division"] = str(division.id)
+                            if batch_id:
+                                batch = PracticalBatch.objects.filter(id=batch_id, division=division).first()
+                                if not batch:
+                                    errors[f"semester_{s_idx}_div_{d_idx}_batch_{b_idx}"] = (
+                                        "Selected practical batch does not exist in this division."
+                                    )
+                                    raise ValueError("Batch error")
+                                new_bname = str(b_data.get("name", batch.name)).strip()
+                                new_bcap = int(b_data.get("capacity", batch.capacity))
+                                if batch.name != new_bname or batch.capacity != new_bcap:
+                                    batch_form = PracticalBatchForm(data=b_data, instance=batch)
+                                    if batch_form.is_valid():
+                                        batch_form.save()
+                                        updated_counts["batches"] += 1
+                                    else:
+                                        errors[f"semester_{s_idx}_div_{d_idx}_batch_{b_idx}"] = batch_form.errors
+                                        raise ValueError("Batch error")
+                            else:
+                                batch_form = PracticalBatchForm(data=b_data)
+                                if batch_form.is_valid():
+                                    batch_form.save()
+                                    created_counts["batches"] += 1
+                                else:
+                                    errors[f"semester_{s_idx}_div_{d_idx}_batch_{b_idx}"] = batch_form.errors
+                                    raise ValueError("Batch error")
+
+            # Process Program/Semester Subjects if provided
+            sem_subjects_map = {}
+            all_subj_items = list(payload.get("subjects", []))
+            for s_idx, sem_item in enumerate(semesters_payload):
+                if "subjects" in sem_item:
+                    sem_subjects_map[s_idx] = []
+                for sub_item in sem_item.get("subjects", []):
+                    all_subj_items.append((s_idx, sub_item))
+
+            for idx_or_pair in all_subj_items:
+                if isinstance(idx_or_pair, tuple):
+                    s_idx_ref, subj_item = idx_or_pair
+                    err_key = f"semester_{s_idx_ref}_subjects"
+                else:
+                    s_idx_ref = None
+                    subj_item = idx_or_pair
+                    err_key = "subjects"
+                subj_id = subj_item.get("id")
+                s_data = {
+                    "program": str(program.id),
+                    "name": str(subj_item.get("name", "")).strip(),
+                    "code": str(subj_item.get("code", "")).strip(),
+                    "type": subj_item.get("type", Subject.Type.LECTURE),
+                    "has_lecture": int(subj_item.get("weekly_lectures", 3) or 0) > 0,
+                    "has_practical": int(subj_item.get("weekly_practicals", 0) or 0) > 0,
+                    "has_tutorial": subj_item.get("type") == Subject.Type.TUTORIAL,
+                    "credits": subj_item.get("credits", 3.0),
+                    "weekly_lectures": subj_item.get("weekly_lectures", 3),
+                    "weekly_practicals": subj_item.get("weekly_practicals", 0),
+                    "duration_minutes": subj_item.get("duration_minutes", 60),
+                }
+                if subj_id:
+                    subj = Subject.objects.filter(id=subj_id, program=program).first()
+                    if not subj:
+                        errors[err_key] = "Selected subject does not belong to this program."
+                        raise ValueError("Subject ownership error")
+                    subj_form = SubjectForm(data=s_data, instance=subj)
+                    if subj_form.is_valid():
+                        if subj_form.has_changed():
+                            subj = subj_form.save()
+                            updated_counts["subjects"] += 1
+                    else:
+                        errors[err_key] = subj_form.errors
+                        raise ValueError("Subject error")
+                else:
+                    subj_form = SubjectForm(data=s_data)
+                    if subj_form.is_valid():
+                        subj = subj_form.save()
+                        created_counts["subjects"] += 1
+                    else:
+                        errors[err_key] = subj_form.errors
+                        raise ValueError("Subject error")
+                if s_idx_ref is not None and s_idx_ref in sem_subjects_map:
+                    if subj not in sem_subjects_map[s_idx_ref]:
+                        sem_subjects_map[s_idx_ref].append(subj)
+
+            for s_idx_ref, subj_list in sem_subjects_map.items():
+                if s_idx_ref in semester_objs_by_idx:
+                    semester_objs_by_idx[s_idx_ref].subjects.set(subj_list)
+
+            return JsonResponse({"success": True, "created": created_counts, "updated": updated_counts})
+        except ValueError:
+            return JsonResponse({"success": False, "errors": errors}, status=400)
     """
     Step-by-step guided flow to configure a complete Academic Structure:
     Department -> Program -> Semester -> Division -> Practical Batch (optional)
@@ -1390,11 +1807,74 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
         return data
 
     def get(self, request, *args, **kwargs):
+        if request.GET.get("action") == "load_program":
+            program_id = request.GET.get("program_id")
+            program = Program.objects.filter(id=program_id).first()
+            if not program:
+                return JsonResponse({"success": False, "error": "Program not found."}, status=404)
+            semesters_data = []
+            for s in program.semesters.all().order_by("number"):
+                divisions_data = []
+                for div in s.divisions.all().order_by("name"):
+                    batches_data = [
+                        {"id": str(b.id), "name": b.name, "capacity": b.capacity}
+                        for b in div.batches.all().order_by("name")
+                    ]
+                    divisions_data.append({
+                        "id": str(div.id),
+                        "name": div.name,
+                        "capacity": div.capacity,
+                        "batches": batches_data,
+                    })
+                semesters_data.append({
+                    "id": str(s.id),
+                    "number": s.number,
+                    "academic_year": s.academic_year,
+                    "divisions": divisions_data,
+                    "subjects": [
+                        {
+                            "id": str(subj.id),
+                            "name": subj.name,
+                            "code": subj.code,
+                            "type": subj.type,
+                            "credits": float(subj.credits),
+                            "weekly_lectures": subj.weekly_lectures,
+                            "weekly_practicals": subj.weekly_practicals,
+                            "duration_minutes": subj.duration_minutes,
+                        }
+                        for subj in s.subjects.all().order_by("code")
+                    ],
+                })
+            program_subjects = [
+                {
+                    "id": str(subj.id),
+                    "name": subj.name,
+                    "code": subj.code,
+                    "type": subj.type,
+                    "credits": float(subj.credits),
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                }
+                for subj in program.subjects.all().order_by("code")
+            ]
+            return JsonResponse({
+                "success": True,
+                "program_id": str(program.id),
+                "duration_years": program.duration_years,
+                "max_semesters": (program.duration_years or 1) * 2,
+                "semesters": semesters_data,
+                "subjects": program_subjects,
+            })
+
         hierarchy_data = self.get_initial_hierarchy()
         context = {
             "hierarchy_json": hierarchy_data,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
     def post(self, request, *args, **kwargs):
         import json
@@ -1404,6 +1884,9 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
             payload = json.loads(request.body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if isinstance(payload.get("semesters"), list):
+            return self._handle_bulk_create(payload)
 
         # Extraction
         dept_mode = payload.get("dept_mode", "select")
@@ -1836,7 +2319,10 @@ class ClassroomListView(StaffRequiredMixin, View):
             "maintenance_count": maintenance_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class ClassroomCreateView(StaffRequiredMixin, View):
@@ -1950,7 +2436,10 @@ class LaboratoryListView(StaffRequiredMixin, View):
             "maintenance_count": maintenance_count,
             "preserved_querystring": preserved_querystring,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class LaboratoryCreateView(StaffRequiredMixin, View):
@@ -2084,7 +2573,10 @@ class TimetableListView(StaffRequiredMixin, View):
             "preserved_querystring": preserved_querystring,
             "status_choices": Timetable.Status.choices,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class TimetableCreateView(StaffRequiredMixin, View):
@@ -2273,7 +2765,10 @@ class TimetableDetailView(StaffRequiredMixin, View):
             "current_division": division_filter,
             "other_versions": other_versions,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class TimetableSlotCreateView(StaffRequiredMixin, View):
@@ -2738,7 +3233,10 @@ class TimetableConflictListView(StaffRequiredMixin, View):
             "status_choices": TimetableConflict.Status.choices,
             "total_conflicts": conflicts_qs.count(),
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
     def post(self, request, *args, **kwargs):
         # Action handler: re-run conflict detection or update status
@@ -2916,6 +3414,9 @@ class TimetableSlotMoveView(StaffRequiredMixin, View):
         except (ValueError, UnicodeDecodeError):
             return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
 
+        if isinstance(payload.get("semesters"), list):
+            return self._handle_bulk_create(payload)
+
         new_day = str(payload.get("day", "")).strip().upper()
         valid_days = {"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"}
         if new_day not in valid_days:
@@ -3059,7 +3560,10 @@ class TimetableVersionHistoryView(StaffRequiredMixin, View):
             "timetable": timetable,
             "versions": versions,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class TimetableChangeLogView(StaffRequiredMixin, View):
@@ -3109,7 +3613,10 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
             "current_action": action_filter,
             "actions": TimetableChangeLog.Action.choices,
         }
-        return render(request, self.template_name, context)
+        context["departments"] = Department.objects.all().order_by("name")
+        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
+        return render(request, tpl, context)
 
 
 class SubstitutionManageView(StaffRequiredMixin, View):
@@ -3369,3 +3876,129 @@ class AcademicMonitoringView(StaffRequiredMixin, View):
 
 
 
+
+
+class AcademicSubjectBulkView(StaffRequiredMixin, View):
+    """Dedicated Bulk Subject & Semester Assignment Management page."""
+
+    template_name = "staff/academic/subjects/bulk.html"
+
+    def get(self, request, *args, **kwargs):
+        if request.GET.get("action") == "load_program":
+            program_id = request.GET.get("program_id")
+            program = Program.objects.filter(id=program_id).first()
+            if not program:
+                return JsonResponse({"success": False, "error": "Program not found."}, status=404)
+            semesters_data = [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "academic_year": s.academic_year,
+                    "subjects": [
+                        {
+                            "id": str(subj.id),
+                            "name": subj.name,
+                            "code": subj.code,
+                            "type": subj.type,
+                            "credits": float(subj.credits),
+                            "weekly_lectures": subj.weekly_lectures,
+                            "weekly_practicals": subj.weekly_practicals,
+                            "duration_minutes": subj.duration_minutes,
+                        }
+                        for subj in s.subjects.all().order_by("code")
+                    ],
+                }
+                for s in program.semesters.all().order_by("number")
+            ]
+            program_subjects = [
+                {
+                    "id": str(subj.id),
+                    "name": subj.name,
+                    "code": subj.code,
+                    "type": subj.type,
+                    "credits": float(subj.credits),
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                }
+                for subj in program.subjects.all().order_by("code")
+            ]
+            return JsonResponse({
+                "success": True,
+                "program_id": str(program.id),
+                "semesters": semesters_data,
+                "subjects": program_subjects,
+            })
+
+        return render(request, self.template_name, {
+            "departments": Department.objects.all().order_by("name"),
+            "programs": Program.objects.select_related("department").all().order_by("name"),
+        })
+
+    def post(self, request, *args, **kwargs):
+        import json
+        from django.db import transaction
+
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        program = Program.objects.filter(id=payload.get("program_id")).first()
+        if not program:
+            return JsonResponse({"success": False, "errors": {"program": "Selected program does not exist."}}, status=400)
+
+        semesters_payload = payload.get("semesters", [])
+        errors = {}
+        created_count = 0
+        updated_count = 0
+        try:
+            with transaction.atomic():
+                for s_idx, sem_item in enumerate(semesters_payload):
+                    semester = Semester.objects.filter(id=sem_item.get("id"), program=program).first()
+                    if not semester:
+                        errors[f"semester_{s_idx}"] = "Selected semester does not belong to this program."
+                        raise ValueError("Semester ownership error")
+                    resolved_subjects = []
+                    for r_idx, subj_item in enumerate(sem_item.get("subjects", [])):
+                        subj_id = subj_item.get("id")
+                        s_data = {
+                            "program": str(program.id),
+                            "name": str(subj_item.get("name", "")).strip(),
+                            "code": str(subj_item.get("code", "")).strip(),
+                            "type": subj_item.get("type", Subject.Type.LECTURE),
+                            "has_lecture": int(subj_item.get("weekly_lectures", 3) or 0) > 0,
+                            "has_practical": int(subj_item.get("weekly_practicals", 0) or 0) > 0,
+                            "has_tutorial": subj_item.get("type") == Subject.Type.TUTORIAL,
+                            "credits": subj_item.get("credits", 3.0),
+                            "weekly_lectures": subj_item.get("weekly_lectures", 3),
+                            "weekly_practicals": subj_item.get("weekly_practicals", 0),
+                            "duration_minutes": subj_item.get("duration_minutes", 60),
+                        }
+                        if subj_id:
+                            subj = Subject.objects.filter(id=subj_id, program=program).first()
+                            if not subj:
+                                errors[f"sem_{s_idx}_row_{r_idx}"] = "Subject does not belong to this program."
+                                raise ValueError("Subject ownership error")
+                            subj_form = SubjectForm(data=s_data, instance=subj)
+                            if subj_form.is_valid():
+                                if subj_form.has_changed():
+                                    subj = subj_form.save()
+                                    updated_count += 1
+                            else:
+                                errors[f"sem_{s_idx}_row_{r_idx}"] = subj_form.errors
+                                raise ValueError("Subject error")
+                        else:
+                            subj_form = SubjectForm(data=s_data)
+                            if subj_form.is_valid():
+                                subj = subj_form.save()
+                                created_count += 1
+                            else:
+                                errors[f"sem_{s_idx}_row_{r_idx}"] = subj_form.errors
+                                raise ValueError("Subject error")
+                        if subj not in resolved_subjects:
+                            resolved_subjects.append(subj)
+                    semester.subjects.set(resolved_subjects)
+            return JsonResponse({"success": True, "created": created_count, "updated": updated_count})
+        except ValueError:
+            return JsonResponse({"success": False, "errors": errors}, status=400)

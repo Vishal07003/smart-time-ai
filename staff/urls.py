@@ -17,8 +17,10 @@ from .views import (
     AcademicSemesterEditView,
     AcademicSemesterListView,
     AcademicStructureWizardView,
+    AcademicSafeDeleteView,
     AcademicHierarchyApiView,
     AcademicSubjectCreateView,
+    AcademicSubjectBulkView,
     AcademicSubjectDetailView,
     AcademicSubjectEditView,
     AcademicSubjectListView,
@@ -135,11 +137,18 @@ urlpatterns = [
     path("academic/batches/<uuid:id>/edit/", AcademicBatchEditView.as_view(), name="academic_batch_edit"),
 
     path("academic/subjects/", AcademicSubjectListView.as_view(), name="academic_subjects"),
+    path("academic/subjects/bulk/", AcademicSubjectBulkView.as_view(), name="academic_subject_bulk"),
     path("academic/subjects/create/", AcademicSubjectCreateView.as_view(), name="academic_subject_create"),
     path("academic/subjects/<uuid:id>/", AcademicSubjectDetailView.as_view(), name="academic_subject_detail"),
     path("academic/subjects/<uuid:id>/edit/", AcademicSubjectEditView.as_view(), name="academic_subject_edit"),
 
     # Guided Academic Structure Wizard Flow
+    path("academic/departments/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="department"), name="academic_department_delete"),
+    path("academic/programs/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="program"), name="academic_program_delete"),
+    path("academic/semesters/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="semester"), name="academic_semester_delete"),
+    path("academic/divisions/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="division"), name="academic_division_delete"),
+    path("academic/batches/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="batch"), name="academic_batch_delete"),
+    path("academic/subjects/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="subject"), name="academic_subject_delete"),
     path("academic/structure/create/", AcademicStructureWizardView.as_view(), name="academic_structure_create"),
     path("api/academic/hierarchy/", AcademicHierarchyApiView.as_view(), name="api_academic_hierarchy"),
 

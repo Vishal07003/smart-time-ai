@@ -10,6 +10,7 @@ from academics.models import (
     Laboratory,
     PracticalBatch,
     Program,
+    ProgramScheduleConfig,
     Semester,
     Subject,
     TeacherAvailability,
@@ -97,6 +98,153 @@ class StaffLoginForm(forms.Form):
             self.user_cache = user
 
         return cleaned_data
+
+    def save(self):
+        data = self.cleaned_data
+        status = data.get("status", TeacherProfile.Status.ACTIVE)
+        is_active = status == TeacherProfile.Status.ACTIVE
+
+        with transaction.atomic():
+            user = User.objects.create_user(
+                username=data["username"],
+                email=data["email"],
+                password=data["password"],
+                first_name=data.get("first_name", ""),
+                last_name=data.get("last_name", ""),
+                phone=data.get("phone"),
+                role=User.Role.TEACHER,
+                is_active=is_active,
+            )
+            teacher = TeacherProfile.objects.create(
+                user=user,
+                employee_code=data["employee_code"],
+                department=data["department"],
+                designation=data["designation"],
+                joining_date=data.get("joining_date"),
+                max_periods_per_day=data.get("max_periods_per_day"),
+                max_periods_per_week=data.get("max_periods_per_week"),
+                status=status,
+            )
+            return teacher
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
     def get_user(self):
         return self.user_cache
@@ -228,6 +376,18 @@ class TeacherCreateForm(forms.Form):
             }
         ),
     )
+    max_periods_per_day = forms.IntegerField(
+        label="Maximum Periods Per Day (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
+    max_periods_per_week = forms.IntegerField(
+        label="Maximum Periods Per Week (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
     status = forms.ChoiceField(
         label="Employment Status",
         choices=TeacherProfile.Status.choices,
@@ -338,9 +498,131 @@ class TeacherCreateForm(forms.Form):
                 department=data["department"],
                 designation=data["designation"],
                 joining_date=data.get("joining_date"),
+                max_periods_per_day=data.get("max_periods_per_day"),
+                max_periods_per_week=data.get("max_periods_per_week"),
                 status=status,
             )
             return teacher
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
+
 
 
 class TeacherEditForm(forms.Form):
@@ -434,6 +716,18 @@ class TeacherEditForm(forms.Form):
             }
         ),
     )
+    max_periods_per_day = forms.IntegerField(
+        label="Maximum Periods Per Day (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
+    max_periods_per_week = forms.IntegerField(
+        label="Maximum Periods Per Week (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
     status = forms.ChoiceField(
         label="Employment Status",
         choices=TeacherProfile.Status.choices,
@@ -465,6 +759,8 @@ class TeacherEditForm(forms.Form):
                 "department": self.teacher.department_id,
                 "designation": self.teacher.designation,
                 "joining_date": self.teacher.joining_date,
+                "max_periods_per_day": self.teacher.max_periods_per_day,
+                "max_periods_per_week": self.teacher.max_periods_per_week,
                 "status": self.teacher.status,
             }
         )
@@ -482,6 +778,28 @@ class TeacherEditForm(forms.Form):
     def clean_employee_code(self):
         # Editing an existing teacher always preserves their current employee code
         return self.teacher.employee_code
+
+    def save(self):
+        data = self.cleaned_data
+        with transaction.atomic():
+            user = self.teacher.user
+            user.username = data.get("username", user.username)
+            user.email = data["email"]
+            user.first_name = data.get("first_name", "")
+            user.last_name = data.get("last_name", "")
+            user.phone = data.get("phone")
+            status = data.get("status", TeacherProfile.Status.ACTIVE)
+            user.is_active = status == TeacherProfile.Status.ACTIVE
+            user.save()
+
+            self.teacher.department = data["department"]
+            self.teacher.designation = data["designation"]
+            self.teacher.joining_date = data.get("joining_date")
+            self.teacher.max_periods_per_day = data.get("max_periods_per_day")
+            self.teacher.max_periods_per_week = data.get("max_periods_per_week")
+            self.teacher.status = status
+            self.teacher.save()
+            return self.teacher
 
     def clean_first_name(self):
         val = self.cleaned_data.get("first_name", "")
@@ -513,31 +831,6 @@ class TeacherEditForm(forms.Form):
         if not cleaned:
             raise forms.ValidationError("Designation is required.")
         return cleaned
-
-    def save(self):
-        data = self.cleaned_data
-        status = data.get("status", self.teacher.status)
-        is_active = status == TeacherProfile.Status.ACTIVE
-
-        with transaction.atomic():
-            self.user.first_name = data.get("first_name", "")
-            self.user.last_name = data.get("last_name", "")
-            self.user.email = data["email"]
-            self.user.phone = data.get("phone")
-            self.user.is_active = is_active
-            self.user.save()
-
-            # Preserve existing employee code unconditionally
-            self.teacher.employee_code = self.teacher.employee_code
-            self.teacher.department = data["department"]
-            self.teacher.designation = data["designation"]
-            self.teacher.joining_date = data.get("joining_date")
-            self.teacher.status = status
-            self.teacher.save()
-            return self.teacher
-
-
-# ==================== STUDENT FORMS ====================
 
 from academics.models import Division, PracticalBatch
 from accounts.models import StudentProfile
@@ -683,6 +976,18 @@ class StudentCreateForm(forms.Form):
             }
         ),
     )
+    max_periods_per_day = forms.IntegerField(
+        label="Maximum Periods Per Day (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
+    max_periods_per_week = forms.IntegerField(
+        label="Maximum Periods Per Week (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
     status = forms.ChoiceField(
         label="Student Status",
         choices=StudentProfile.Status.choices,
@@ -801,32 +1106,125 @@ class StudentCreateForm(forms.Form):
 
         return cleaned_data
 
-    def save(self):
-        data = self.cleaned_data
-        status = data.get("status", StudentProfile.Status.ACTIVE)
-        is_active = status == StudentProfile.Status.ACTIVE
 
-        with transaction.atomic():
-            user = User.objects.create_user(
-                username=data["username"],
-                email=data["email"],
-                password=data["password"],
-                first_name=data.get("first_name", ""),
-                last_name=data.get("last_name", ""),
-                phone=data.get("phone"),
-                role=User.Role.STUDENT,
-                is_active=is_active,
-            )
-            student = StudentProfile.objects.create(
-                user=user,
-                student_code=data["student_code"],
-                division=data["division"],
-                batch=data.get("batch"),
-                roll_number=data["roll_number"],
-                admission_year=data["admission_year"],
-                status=status,
-            )
-            return student
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class StudentEditForm(forms.Form):
@@ -928,6 +1326,18 @@ class StudentEditForm(forms.Form):
                 "max": "2099",
             }
         ),
+    )
+    max_periods_per_day = forms.IntegerField(
+        label="Maximum Periods Per Day (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
+    )
+    max_periods_per_week = forms.IntegerField(
+        label="Maximum Periods Per Week (Optional)",
+        required=False,
+        min_value=1,
+        widget=forms.NumberInput(attrs={"min": "1", "placeholder": "Unlimited", "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}),
     )
     status = forms.ChoiceField(
         label="Student Status",
@@ -1044,33 +1454,126 @@ class StudentEditForm(forms.Form):
 
         return cleaned_data
 
-    def save(self):
-        data = self.cleaned_data
-        status = data.get("status", self.student.status)
-        is_active = status == StudentProfile.Status.ACTIVE
-
-        with transaction.atomic():
-            self.user.first_name = data.get("first_name", "")
-            self.user.last_name = data.get("last_name", "")
-            self.user.email = data["email"]
-            self.user.phone = data.get("phone")
-            self.user.is_active = is_active
-            self.user.save()
-
-            # Preserve existing student code unconditionally
-            self.student.student_code = self.student.student_code
-            self.student.division = data["division"]
-            self.student.batch = data.get("batch")
-            self.student.roll_number = data["roll_number"]
-            self.student.admission_year = data["admission_year"]
-            self.student.status = status
-            self.student.save()
-            return self.student
 
 
-# ==============================================================================
-# ACADEMIC MANAGEMENT FORMS
-# ==============================================================================
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
+
 
 class DepartmentForm(forms.ModelForm):
     """
@@ -1255,6 +1758,126 @@ class SemesterForm(forms.ModelForm):
         return cleaned_data
 
 
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
+
+
 class DivisionForm(forms.ModelForm):
     """
     Form for creating and editing Class Divisions.
@@ -1313,6 +1936,126 @@ class DivisionForm(forms.ModelForm):
                 self.add_error("name", "A division with this name already exists in this semester.")
 
         return cleaned_data
+
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class PracticalBatchForm(forms.ModelForm):
@@ -1374,6 +2117,126 @@ class PracticalBatchForm(forms.ModelForm):
                 self.add_error("name", "A batch with this name already exists in this division.")
 
         return cleaned_data
+
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class SubjectForm(forms.ModelForm):
@@ -1544,6 +2407,126 @@ class SubjectForm(forms.ModelForm):
 
         return cleaned_data
 
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
+
     def save(self, commit=True):
         instance = super().save(commit=False)
         instance.type = self.cleaned_data.get("type", instance.type)
@@ -1561,7 +2544,7 @@ class TeacherSubjectForm(forms.ModelForm):
 
     class Meta:
         model = TeacherSubject
-        fields = ["subject", "priority"]
+        fields = ["subject", "division", "academic_year", "priority"]
 
     def __init__(self, *args, teacher=None, **kwargs):
         self.teacher = teacher or (kwargs.get("instance").teacher if kwargs.get("instance") else None)
@@ -1573,6 +2556,16 @@ class TeacherSubjectForm(forms.ModelForm):
         self.fields["subject"].queryset = Subject.objects.select_related("program", "program__department").all().order_by("code")
         self.fields["subject"].widget.attrs.update({"class": select_classes})
         self.fields["subject"].empty_label = "Select Subject..."
+
+        self.fields["division"].required = False
+        self.fields["division"].queryset = Division.objects.select_related("semester", "semester__program").all().order_by("semester__program__name", "semester__number", "name")
+        self.fields["division"].widget.attrs.update({"class": select_classes})
+        self.fields["division"].empty_label = "All Divisions (General Eligibility)"
+
+        self.fields["academic_year"].required = False
+        self.fields["academic_year"].widget = forms.TextInput(
+            attrs={"class": input_classes, "placeholder": "e.g. 2026-2027 (optional)"}
+        )
 
         self.fields["priority"].widget = forms.NumberInput(
             attrs={
@@ -1586,13 +2579,153 @@ class TeacherSubjectForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
         subject = cleaned_data.get("subject")
+        division = cleaned_data.get("division")
+        academic_year = (cleaned_data.get("academic_year") or "").strip() or None
+        cleaned_data["academic_year"] = academic_year
         if self.teacher and subject:
-            qs = TeacherSubject.objects.filter(teacher=self.teacher, subject=subject)
+            qs = TeacherSubject.objects.filter(
+                teacher=self.teacher,
+                subject=subject,
+                division=division,
+                academic_year=academic_year,
+            )
             if self.instance and self.instance.pk:
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():
-                self.add_error("subject", f"Subject '{subject.code}' is already assigned to this teacher.")
+                msg = (
+                    f"Subject '{subject.code}' is already assigned to this teacher."
+                    if not division and not academic_year
+                    else f"Subject '{subject.code}' is already assigned to this teacher for the selected scope."
+                )
+                self.add_error("subject", msg)
         return cleaned_data
+
+    def save(self, commit=True):
+        obj = super().save(commit=False)
+        if self.teacher is not None:
+            obj.teacher = self.teacher
+        if commit:
+            obj.save()
+        return obj
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class TeacherAvailabilityForm(forms.ModelForm):
@@ -1644,6 +2777,126 @@ class TeacherAvailabilityForm(forms.ModelForm):
                 self.add_error("start_time", "Time slot overlaps with another scheduled slot on this day.")
 
         return cleaned_data
+
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class TeacherLeaveForm(forms.ModelForm):
@@ -1704,6 +2957,126 @@ class TeacherLeaveForm(forms.ModelForm):
         return cleaned_data
 
 
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
+
+
 class ClassroomForm(forms.ModelForm):
     """
     Form for creating and editing physical classroom resources.
@@ -1746,6 +3119,126 @@ class ClassroomForm(forms.ModelForm):
                 self.add_error("room_number", f"Classroom '{room_number}' in building '{building}' already exists.")
 
         return cleaned_data
+
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class LaboratoryForm(forms.ModelForm):
@@ -1793,6 +3286,126 @@ class LaboratoryForm(forms.ModelForm):
                 self.add_error("lab_number", f"Laboratory '{lab_number}' in building '{building}' already exists.")
 
         return cleaned_data
+
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 class TimetableForm(forms.ModelForm):
@@ -1983,6 +3596,126 @@ class TimetableGenerateForm(forms.Form):
         return cleaned_data
 
 
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
+
+
 class TimetableSlotForm(forms.ModelForm):
     """
     Form for creating and editing individual TimetableSlot instances within a Timetable.
@@ -2070,6 +3803,126 @@ class TimetableSlotForm(forms.ModelForm):
                 self.add_error("classroom", "Lecture and tutorial sessions require an assigned classroom.")
 
         return cleaned_data
+
+
+
+class ProgramScheduleConfigForm(forms.Form):
+    """
+    Form for configuring ProgramScheduleConfig alongside Program Create/Edit.
+    """
+
+    WEEKDAY_CHOICES = [
+        ("MONDAY", "Mon"),
+        ("TUESDAY", "Tue"),
+        ("WEDNESDAY", "Wed"),
+        ("THURSDAY", "Thu"),
+        ("FRIDAY", "Fri"),
+        ("SATURDAY", "Sat"),
+        ("SUNDAY", "Sun"),
+    ]
+
+    working_days = forms.MultipleChoiceField(
+        choices=WEEKDAY_CHOICES,
+        required=False,
+        initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
+    )
+    daily_start_time = forms.TimeField(
+        required=False,
+        initial="09:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    daily_end_time = forms.TimeField(
+        required=False,
+        initial="17:00",
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    period_duration_minutes = forms.IntegerField(
+        required=False,
+        min_value=15,
+        initial=60,
+        widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_start = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    lunch_end = forms.TimeField(
+        required=False,
+        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    default_practical_periods = forms.IntegerField(
+        required=False,
+        min_value=1,
+        initial=2,
+        widget=forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+    )
+    break_intervals_json = forms.CharField(required=False, widget=forms.HiddenInput())
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        if instance is not None and "initial" not in kwargs:
+            import json
+            kwargs["initial"] = {
+                "working_days": instance.working_days,
+                "daily_start_time": instance.daily_start_time.strftime("%H:%M"),
+                "daily_end_time": instance.daily_end_time.strftime("%H:%M"),
+                "period_duration_minutes": instance.period_duration_minutes,
+                "lunch_start": instance.lunch_start.strftime("%H:%M") if instance.lunch_start else "",
+                "lunch_end": instance.lunch_end.strftime("%H:%M") if instance.lunch_end else "",
+                "default_practical_periods": instance.default_practical_periods,
+                "break_intervals_json": json.dumps(instance.break_intervals or []),
+            }
+        super().__init__(*args, **kwargs)
+
+    def has_schedule_input(self):
+        return any(
+            k in self.data
+            for k in ("daily_start_time", "daily_end_time", "period_duration_minutes", "working_days", "lunch_start", "break_intervals_json")
+        )
+
+    def clean(self):
+        import datetime
+        import json
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        cleaned = super().clean()
+        if not self.has_schedule_input():
+            return cleaned
+
+        raw_breaks = (cleaned.get("break_intervals_json") or "[]").strip()
+        try:
+            breaks = json.loads(raw_breaks) if raw_breaks else []
+        except ValueError:
+            self.add_error("break_intervals_json", "Invalid break intervals JSON.")
+            return cleaned
+
+        candidate = self.instance or ProgramScheduleConfig()
+        candidate.working_days = cleaned.get("working_days") or ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+        candidate.daily_start_time = cleaned.get("daily_start_time") or datetime.time(9, 0)
+        candidate.daily_end_time = cleaned.get("daily_end_time") or datetime.time(17, 0)
+        candidate.period_duration_minutes = cleaned.get("period_duration_minutes") or 60
+        candidate.lunch_start = cleaned.get("lunch_start")
+        candidate.lunch_end = cleaned.get("lunch_end")
+        candidate.break_intervals = breaks
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        try:
+            candidate.clean()
+        except DjangoValidationError as exc:
+            for field, msgs in exc.message_dict.items():
+                target_field = "break_intervals_json" if field == "break_intervals" else (field if field in self.fields else None)
+                for m in msgs:
+                    self.add_error(target_field, m)
+        self._validated_candidate = candidate
+        return cleaned
+
+    def save(self, program):
+        if not self.has_schedule_input():
+            return None
+        cfg = getattr(self, "_validated_candidate", None) or ProgramScheduleConfig(program=program)
+        cfg.program = program
+        cfg.save()
+        return cfg
 
 
 
