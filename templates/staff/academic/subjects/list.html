@@ -21,6 +21,9 @@
             </p>
         </div>
         <div class="flex items-center gap-3">
+            <a href="{% url 'staff:academic_subject_bulk' %}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition duration-150">
+                Bulk Subjects
+            </a>
             <a href="{% url 'staff:academic_subject_create' %}{% if current_program %}?program={{ current_program }}{% endif %}" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition duration-150">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="12" y1="5" x2="12" y2="19"></line>

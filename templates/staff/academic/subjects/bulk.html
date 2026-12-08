@@ -1,0 +1,236 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Bulk Subjects | Academic Management | SMART-TIME AI{% endblock %}
+{% block header_title %}Bulk Subject Management{% endblock %}
+
+{% block content %}
+<div class="space-y-4 w-full pb-12">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900">Bulk Subject Management</h1>
+            <p class="text-xs text-slate-500 mt-1">Create multiple subjects and assign them to Semesters in one atomic transaction.</p>
+        </div>
+        <a href="{% url 'staff:academic_subjects' %}" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
+            <span>Back to Curricular Subjects</span>
+        </a>
+    </div>
+
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-4 sm:p-5 shadow-xs space-y-4 w-full">
+        {% csrf_token %}
+        <div id="bulkSubjErrorBox" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
+        <div id="bulkSubjSuccessBox" class="hidden p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700"></div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Department</label>
+                <select id="bsDeptSelect" data-searchable="true" onchange="onBsDeptChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
+                    <option value="">Select Department...</option>
+                    {% for d in departments %}
+                        <option value="{{ d.id }}">{{ d.name }} ({{ d.code }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Program</label>
+                <select id="bsProgSelect" data-searchable="true" onchange="onBsProgChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
+                    <option value="">Select Program...</option>
+                    {% for p in programs %}
+                        <option value="{{ p.id }}" data-dept="{{ p.department_id }}">{{ p.name }} ({{ p.code }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+
+        <div id="bsSemestersContainer" class="space-y-4">
+            <div class="text-xs text-slate-400">Select a Department and Program to manage semester-wise subjects.</div>
+        </div>
+
+        <div class="flex justify-end pt-2 border-t border-slate-100">
+            <button type="button" id="bsSaveBtn" onclick="saveAllBulkSubjects()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer">
+                Save All Subjects
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+var bsSemesters = [];
+var bsProgramSubjects = [];
+var allBsPrograms = Array.from(document.querySelectorAll('#bsProgSelect option[data-dept]')).map(function (o) {
+    return { id: o.value, deptId: o.getAttribute('data-dept'), text: o.textContent.trim() };
+});
+
+function onBsDeptChange() {
+    var deptId = document.getElementById('bsDeptSelect').value;
+    var progSel = document.getElementById('bsProgSelect');
+    progSel.innerHTML = '<option value="">Select Program...</option>';
+    allBsPrograms.filter(function (p) { return p.deptId === deptId; }).forEach(function (p) {
+        var opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = p.text;
+        progSel.appendChild(opt);
+    });
+    bsSemesters = [];
+    bsProgramSubjects = [];
+    renderBsSemesters();
+}
+
+function onBsProgChange() {
+    var progId = document.getElementById('bsProgSelect').value;
+    if (!progId) {
+        bsSemesters = [];
+        bsProgramSubjects = [];
+        renderBsSemesters();
+        return;
+    }
+    fetch('?action=load_program&program_id=' + encodeURIComponent(progId))
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (!data.success) return;
+            bsSemesters = data.semesters || [];
+            bsProgramSubjects = data.subjects || [];
+            renderBsSemesters();
+        });
+}
+
+function addBsRow(sIdx) {
+    bsSemesters[sIdx].subjects.push({
+        name: '', code: '', type: 'LECTURE', credits: 3.0,
+        weekly_lectures: 3, weekly_practicals: 0, duration_minutes: 60
+    });
+    renderBsSemesters();
+}
+
+function assignBsExisting(sIdx, subjId) {
+    if (!subjId) return;
+    if (bsSemesters[sIdx].subjects.some(function (x) { return x.id === subjId; })) return;
+    var found = bsProgramSubjects.find(function (x) { return x.id === subjId; });
+    if (found) {
+        bsSemesters[sIdx].subjects.push(Object.assign({}, found));
+        renderBsSemesters();
+    }
+}
+
+function removeBsRow(sIdx, rIdx) {
+    bsSemesters[sIdx].subjects.splice(rIdx, 1);
+    renderBsSemesters();
+}
+
+function tipHtml(label, tipText) {
+    return '<label class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">' +
+        '<span>' + label + '</span>' +
+        '<span class="relative inline-flex items-center group">' +
+            '<button type="button" onclick="toggleBsTip(this, event)" aria-label="' + label + ' info" class="bs-tip-btn inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 hover:bg-slate-300 text-[9px] font-bold focus:outline-none">?</button>' +
+            '<span role="tooltip" class="bs-tip-box hidden group-hover:block group-focus-within:block absolute bottom-full left-0 mb-1 w-48 p-2 rounded-lg bg-slate-900 text-white text-[10px] font-normal leading-snug shadow-lg z-50 pointer-events-none">' + tipText + '</span>' +
+        '</span>' +
+    '</label>';
+}
+
+function toggleBsTip(btn, event) {
+    if (event) { event.preventDefault(); event.stopPropagation(); }
+    var box = btn.parentElement ? btn.parentElement.querySelector('.bs-tip-box') : null;
+    if (!box) return;
+    var wasOpen = !box.classList.contains('hidden');
+    document.querySelectorAll('.bs-tip-box').forEach(function (el) { el.classList.add('hidden'); });
+    if (!wasOpen) box.classList.remove('hidden');
+}
+
+document.addEventListener('click', function (e) {
+    if (!e.target.closest('.bs-tip-btn')) {
+        document.querySelectorAll('.bs-tip-box').forEach(function (el) { el.classList.add('hidden'); });
+    }
+});
+
+function renderBsSemesters() {
+    var container = document.getElementById('bsSemestersContainer');
+    if (!bsSemesters.length) {
+        container.innerHTML = '<div class="text-xs text-slate-400">No semesters found for the selected program.</div>';
+        return;
+    }
+    container.innerHTML = bsSemesters.map(function (sem, sIdx) {
+        var rowsHtml = sem.subjects.map(function (sub, rIdx) {
+            return '<div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">' +
+                '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-2.5 items-end">' +
+                    '<div class="lg:col-span-2">' +
+                        '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Subject Name</label>' +
+                        '<input type="text" value="' + (sub.name || '') + '" placeholder="e.g. Python Programming" onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].name=this.value.trim()" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                    '</div>' +
+                    '<div>' +
+                        '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Subject Code</label>' +
+                        '<input type="text" value="' + (sub.code || '') + '" placeholder="e.g. CS101" onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].code=this.value.trim()" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                    '</div>' +
+                    '<div>' +
+                        '<label class="block text-[11px] font-semibold text-slate-600 mb-1">Subject Type</label>' +
+                        '<select onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].type=this.value" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                            '<option value="LECTURE"' + (sub.type === 'LECTURE' ? ' selected' : '') + '>Lecture</option>' +
+                            '<option value="PRACTICAL"' + (sub.type === 'PRACTICAL' ? ' selected' : '') + '>Practical</option>' +
+                            '<option value="TUTORIAL"' + (sub.type === 'TUTORIAL' ? ' selected' : '') + '>Tutorial</option>' +
+                        '</select>' +
+                    '</div>' +
+                    '<div>' +
+                        tipHtml('Credits', 'Academic credits assigned to this subject.') +
+                        '<input type="number" min="0" step="0.5" value="' + (sub.credits != null ? sub.credits : 3) + '" placeholder="e.g. 4" onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].credits=parseFloat(this.value||0)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                    '</div>' +
+                    '<div>' +
+                        tipHtml('Weekly Lectures', 'Number of lecture periods required every week for this subject.') +
+                        '<input type="number" min="0" value="' + sub.weekly_lectures + '" placeholder="e.g. 3" onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].weekly_lectures=parseInt(this.value||0,10)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                    '</div>' +
+                    '<div>' +
+                        tipHtml('Weekly Practicals', 'Number of practical periods required every week.') +
+                        '<input type="number" min="0" value="' + sub.weekly_practicals + '" placeholder="e.g. 2" onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].weekly_practicals=parseInt(this.value||0,10)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                    '</div>' +
+                    '<div class="flex items-end gap-2">' +
+                        '<div class="flex-1">' +
+                            tipHtml('Duration (min)', 'Duration of one period/session in minutes.') +
+                            '<input type="number" min="1" value="' + (sub.duration_minutes != null ? sub.duration_minutes : 60) + '" placeholder="e.g. 60" onchange="bsSemesters[' + sIdx + '].subjects[' + rIdx + '].duration_minutes=parseInt(this.value||60,10)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                        '</div>' +
+                        '<button type="button" onclick="removeBsRow(' + sIdx + ',' + rIdx + ')" class="px-2 py-1.5 text-rose-600 hover:bg-rose-50 rounded-lg text-[11px] font-semibold">Remove</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div id="bsRowErr_' + sIdx + '_' + rIdx + '" class="hidden text-[11px] text-rose-600 font-medium"></div>' +
+            '</div>';
+        }).join('');
+        return '<div class="rounded-xl border border-slate-200 p-4 space-y-3">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                '<div class="text-xs font-bold text-slate-800">Semester ' + sem.number + ' (' + sem.academic_year + ')</div>' +
+                '<div class="flex items-center gap-2">' +
+                    '<select onchange="assignBsExisting(' + sIdx + ', this.value); this.value=\'\'" class="px-2 py-1 text-[11px] border border-slate-300 rounded-lg bg-white">' +
+                        '<option value="">+ Assign Existing Subject...</option>' +
+                        bsProgramSubjects.map(function (ps) {
+                            return '<option value="' + ps.id + '">' + ps.code + ' - ' + ps.name + '</option>';
+                        }).join('') +
+                    '</select>' +
+                    '<button type="button" onclick="addBsRow(' + sIdx + ')" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-semibold">+ Add Subject Row</button>' +
+                '</div>' +
+            '</div>' +
+            '<div class="space-y-1.5">' + (rowsHtml || '<div class="text-[11px] text-slate-400">No subjects assigned.</div>') + '</div>' +
+        '</div>';
+    }).join('');
+}
+
+function saveAllBulkSubjects() {
+    var progId = document.getElementById('bsProgSelect').value;
+    var errBox = document.getElementById('bulkSubjErrorBox');
+    var okBox = document.getElementById('bulkSubjSuccessBox');
+    errBox.classList.add('hidden');
+    okBox.classList.add('hidden');
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]').value;
+    fetch('', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
+        body: JSON.stringify({ program_id: progId, semesters: bsSemesters })
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+        if (res.ok && res.data.success) {
+            okBox.textContent = 'Saved! Created ' + res.data.created + ' subject(s), updated ' + res.data.updated + ' subject(s).';
+            okBox.classList.remove('hidden');
+            onBsProgChange();
+        } else {
+            errBox.textContent = 'Validation failed. Please check your subject rows.';
+            errBox.classList.remove('hidden');
+        }
+    });
+}
+</script>
+{% endblock %}
