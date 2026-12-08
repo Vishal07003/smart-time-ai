@@ -4,7 +4,7 @@
 {% block header_title %}Academic Semesters{% endblock %}
 
 {% block content %}
-<div class="space-y-6 max-w-7xl mx-auto w-full">
+<div class="space-y-6 w-full w-full">
     <!-- Header Section -->
     <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -204,6 +204,7 @@
                                                 <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
                                             </svg>
                                         </a>
+                        <form id="del_sem_{{ s.id }}" method="post" action="{% url 'staff:academic_semester_delete' id=s.id %}" class="inline">{% csrf_token %}<button type="button" onclick="openGlobalConfirmModal('del_sem_{{ s.id }}', 'Delete Record?', 'Are you sure you want to permanently delete this record? Linked records will block deletion.', 'Delete', 'bg-rose-600 hover:bg-rose-700')" title="Delete" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"><i data-lucide="trash-2" class="w-4 h-4"></i></button></form>
                                     </div>
                                 </td>
                             </tr>
