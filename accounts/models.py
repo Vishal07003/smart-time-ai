@@ -1,6 +1,7 @@
 import uuid
 from django.contrib.auth.models import AbstractUser, UserManager as BaseUserManager
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -290,6 +291,18 @@ class TeacherProfile(models.Model):
     designation = models.CharField(
         max_length=100,
         help_text="Designation (e.g. Professor, Assistant Professor, Lecturer)",
+    )
+    max_periods_per_day = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text="Maximum teaching periods per day (blank = unlimited)",
+    )
+    max_periods_per_week = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text="Maximum teaching periods per week (blank = unlimited)",
     )
     joining_date = models.DateField(
         null=True,
