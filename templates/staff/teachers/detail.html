@@ -68,11 +68,11 @@
             </a>
 
             <!-- Toggle Active/Inactive Form -->
-            <form method="post" action="{% url 'staff:teacher_toggle_status' id=teacher.id %}" class="inline" onsubmit="return confirm('Are you sure you want to {% if teacher.status == 'ACTIVE' %}deactivate{% else %}activate{% endif %} this faculty account?');">
+            <form id="toggleTeacherStatusForm" method="post" action="{% url 'staff:teacher_toggle_status' id=teacher.id %}" class="inline">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
                 {% if teacher.status == 'ACTIVE' %}
-                    <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition cursor-pointer">
+                    <button type="button" onclick="openGlobalConfirmModal('toggleTeacherStatusForm', 'Deactivate Faculty?', 'Are you sure you want to deactivate this faculty account?', 'Deactivate', 'bg-rose-600 hover:bg-rose-700')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition cursor-pointer">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="10"></circle>
                             <line x1="15" y1="9" x2="9" y2="15"></line>
@@ -138,6 +138,14 @@
                 <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Joining Date</span>
                 <span class="font-medium text-slate-900 mt-1 block">{{ teacher.joining_date|date:"F d, Y"|default:"—" }}</span>
             </div>
+            <div>
+                <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Maximum Periods Per Day</span>
+                <span class="font-medium text-slate-900 mt-1 block">{{ teacher.max_periods_per_day|default:"No limit" }}</span>
+            </div>
+            <div>
+                <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Maximum Periods Per Week</span>
+                <span class="font-medium text-slate-900 mt-1 block">{{ teacher.max_periods_per_week|default:"No limit" }}</span>
+            </div>
         </div>
     </div>
 
@@ -186,6 +194,17 @@
                                     <a href="{% url 'staff:academic_subject_detail' id=ts.subject.id %}" class="hover:text-indigo-600 transition">
                                         {{ ts.subject.name }}
                                     </a>
+                                    <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                        {% if ts.division and ts.academic_year %}
+                                            <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 font-semibold">Division + Academic Year</span>
+                                            <span class="text-slate-500">Div {{ ts.division.name }} &bull; {{ ts.academic_year }}</span>
+                                        {% elif ts.division %}
+                                            <span class="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 font-semibold">Division Only</span>
+                                            <span class="text-slate-500">Div {{ ts.division.name }}</span>
+                                        {% else %}
+                                            <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-semibold">Global</span>
+                                        {% endif %}
+                                    </div>
                                 </td>
                                 <td class="py-3 px-4 whitespace-nowrap">
                                     <span class="px-2 py-0.5 rounded-md bg-slate-100 font-mono text-[11px] font-semibold text-slate-700">
