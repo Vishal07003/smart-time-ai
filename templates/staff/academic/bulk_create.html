@@ -1,14 +1,14 @@
 {% extends "staff/base.html" %}
 
-{% block title %}Bulk Academic Structure Creation | SMART-TIME AI{% endblock %}
-{% block header_title %}Bulk Academic Structure Creation{% endblock %}
+{% block title %}Unified Academic Structure Management | SMART-TIME AI{% endblock %}
+{% block header_title %}Unified Academic Structure Management{% endblock %}
 
 {% block content %}
 <div class="space-y-4 w-full pb-12">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-            <h1 class="text-2xl font-bold text-slate-900">Bulk Academic Structure Creation</h1>
-            <p class="text-xs text-slate-500 mt-1">Create multiple semesters, divisions per semester, and optional practical batches in one atomic transaction.</p>
+            <h1 class="text-2xl font-bold text-slate-900">Unified Academic Structure Management</h1>
+            <p class="text-xs text-slate-500 mt-1">Manage Departments, Programs, Semesters, Divisions, and Practical Batches from one page. Existing records load automatically for direct editing.</p>
         </div>
         <a href="{% url 'staff:academic_departments' %}" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
             <span>Back to Academic Lists</span>
@@ -20,7 +20,7 @@
         <div id="bulkErrorBox" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
         <div id="bulkSuccessBox" class="hidden p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700"></div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
                 <div class="flex items-center justify-between mb-1">
                     <label class="block text-xs font-semibold text-slate-700">Department</label>
@@ -49,7 +49,7 @@
                     <label class="block text-xs font-semibold text-slate-700">Program</label>
                     <button type="button" onclick="toggleInlineProg(true)" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Create Program</button>
                 </div>
-                <select id="bulkProgSelect" data-searchable="true" onchange="renderBulkPreview()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
+                <select id="bulkProgSelect" data-searchable="true" onchange="onBulkProgChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
                     <option value="">Select Program...</option>
                     {% for p in programs %}
                         <option value="{{ p.id }}" data-dept="{{ p.department_id }}">{{ p.name }} ({{ p.code }})</option>
@@ -68,6 +68,23 @@
                     </div>
                 </div>
             </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Academic Year Start</label>
+                <input type="text" id="bulkAcademicYearStart" value="2026-2027" placeholder="e.g. 2026-2027" oninput="onAcademicYearStartChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
+                <p class="text-[11px] text-slate-500 mt-1">Two consecutive semesters per academic year (Sem 1–2, Sem 3–4, etc.).</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Total Semesters</label>
+                <input type="number" id="bulkTotalSemesters" min="1" max="12" value="2" oninput="onTotalSemestersChange()" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                <p id="totalSemWarning" class="hidden text-[11px] text-amber-700 mt-1">Existing semesters are not silently deleted. Use Safe Delete to remove saved semesters.</p>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Program Duration (Auto-synced)</label>
+                <div id="bulkProgramDurationDisplay" class="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50 text-slate-700 font-medium">1 Year</div>
+            </div>
         </div>
 
         <div class="flex items-center justify-between border-t border-slate-100 pt-4">
@@ -75,6 +92,10 @@
             <button type="button" onclick="addBulkSemester()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
                 + Add Semester
             </button>
+        </div>
+
+        <div id="bulkLoadingState" class="hidden p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-700 font-medium">
+            Loading academic structure...
         </div>
 
         <div id="bulkSemestersContainer" class="space-y-4"></div>
@@ -85,10 +106,24 @@
             <div id="bulkPreviewTree" class="mt-2 space-y-1 text-slate-600"></div>
         </div>
 
+        <div id="bulkFooterErrorBox" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
         <div class="flex justify-end">
             <button type="button" id="bulkSubmitBtn" onclick="submitBulkWizard()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer">
-                Create Bulk Structure
+                Save Changes
             </button>
+        </div>
+    </div>
+</div>
+
+<div id="unsavedConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-5 space-y-4">
+        <div class="space-y-1">
+            <h3 class="text-sm font-bold text-slate-900">Discard Unsaved Changes?</h3>
+            <p class="text-xs text-slate-600">Switching selection will discard your unsaved form changes.</p>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+            <button type="button" onclick="cancelUnsavedSwitch()" class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">Cancel</button>
+            <button type="button" onclick="confirmUnsavedSwitch()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer">Continue</button>
         </div>
     </div>
 </div>
@@ -102,6 +137,12 @@ try {
     hierarchy = [];
 }
 var bulkSemesters = [];
+var bulkSubjects = [];
+var currentProgramMaxSemesters = 12;
+var isDirty = false;
+var lastDeptId = '';
+var lastProgId = '';
+var loadRequestToken = 0;
 var allProgramOptions = Array.from(document.querySelectorAll('#bulkProgSelect option[data-dept]')).map(function (o) {
     return { id: o.value, deptId: o.getAttribute('data-dept'), text: o.textContent.trim() };
 });
@@ -117,10 +158,50 @@ document.addEventListener('DOMContentLoaded', function () {
         });
         if (typeof initSearchableSelects === 'function') initSearchableSelects();
     }
+    renderBulkSemesters();
 });
 
+var pendingSwitchAction = null;
+
+function openUnsavedConfirm(onConfirm, onCancel) {
+    pendingSwitchAction = { onConfirm: onConfirm, onCancel: onCancel };
+    var modal = document.getElementById('unsavedConfirmModal');
+    if (modal) modal.classList.remove('hidden');
+}
+
+function cancelUnsavedSwitch() {
+    var modal = document.getElementById('unsavedConfirmModal');
+    if (modal) modal.classList.add('hidden');
+    if (pendingSwitchAction && pendingSwitchAction.onCancel) pendingSwitchAction.onCancel();
+    pendingSwitchAction = null;
+}
+
+function confirmUnsavedSwitch() {
+    var modal = document.getElementById('unsavedConfirmModal');
+    if (modal) modal.classList.add('hidden');
+    if (pendingSwitchAction && pendingSwitchAction.onConfirm) pendingSwitchAction.onConfirm();
+    pendingSwitchAction = null;
+}
+
 function onBulkDeptChange() {
-    var deptId = document.getElementById('bulkDeptSelect').value;
+    var deptSel = document.getElementById('bulkDeptSelect');
+    var deptId = deptSel.value;
+    if (isDirty && deptId !== lastDeptId) {
+        openUnsavedConfirm(
+            function () { applyBulkDeptChange(deptId); },
+            function () { deptSel.value = lastDeptId; }
+        );
+        return;
+    }
+    applyBulkDeptChange(deptId);
+}
+
+function applyBulkDeptChange(deptId) {
+    lastDeptId = deptId;
+    lastProgId = '';
+    isDirty = false;
+    bulkSemesters = [];
+
     var progSel = document.getElementById('bulkProgSelect');
     progSel.innerHTML = '<option value="">Select Program...</option>';
     allProgramOptions.filter(function (p) { return p.deptId === deptId; }).forEach(function (p) {
@@ -131,15 +212,241 @@ function onBulkDeptChange() {
     });
     var progInput = progSel.parentElement ? progSel.parentElement.querySelector('input[type="text"]') : null;
     if (progInput) progInput.value = '';
-    renderBulkPreview();
+    renderBulkSemesters();
+}
+
+function onBulkProgChange() {
+    var progSel = document.getElementById('bulkProgSelect');
+    var progId = progSel.value;
+    if (isDirty && progId !== lastProgId) {
+        openUnsavedConfirm(
+            function () { applyBulkProgChange(progId); },
+            function () { progSel.value = lastProgId; }
+        );
+        return;
+    }
+    applyBulkProgChange(progId);
+}
+
+function applyBulkProgChange(progId) {
+    lastProgId = progId;
+    isDirty = false;
+    if (!progId) {
+        bulkSemesters = [];
+        renderBulkSemesters();
+        return;
+    }
+    loadProgramHierarchy(progId);
+}
+
+function loadProgramHierarchy(progId) {
+    var loadingEl = document.getElementById('bulkLoadingState');
+    if (loadingEl) loadingEl.classList.remove('hidden');
+    var token = ++loadRequestToken;
+    fetch('?mode=bulk&action=load_program&program_id=' + encodeURIComponent(progId), {
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (token !== loadRequestToken) return;
+            if (loadingEl) loadingEl.classList.add('hidden');
+            if (!data.success) {
+                bulkSemesters = [];
+                currentProgramMaxSemesters = 12;
+                renderBulkSemesters();
+                return;
+            }
+            currentProgramMaxSemesters = data.max_semesters || ((data.duration_years || 6) * 2);
+            var totalEl = document.getElementById('bulkTotalSemesters');
+            if (totalEl) totalEl.value = currentProgramMaxSemesters;
+            var durEl = document.getElementById('bulkProgramDurationDisplay');
+            if (durEl) durEl.textContent = (data.duration_years || 1) + ' Year(s)';
+            bulkSubjects = (data.subjects || []).map(function (sub) {
+                return {
+                    id: sub.id,
+                    name: sub.name,
+                    code: sub.code,
+                    type: sub.type || 'LECTURE',
+                    credits: sub.credits != null ? sub.credits : 3.0,
+                    weekly_lectures: sub.weekly_lectures != null ? sub.weekly_lectures : 3,
+                    weekly_practicals: sub.weekly_practicals != null ? sub.weekly_practicals : 0,
+                    duration_minutes: sub.duration_minutes != null ? sub.duration_minutes : 60
+                };
+            });
+            renderBulkSubjects();
+            bulkSemesters = (data.semesters || []).map(function (s) {
+                return {
+                    id: s.id,
+                    sem_mode: 'existing',
+                    sem_data: { number: s.number, academic_year: s.academic_year },
+                    subjects: (s.subjects || []).map(function (sub) {
+                        return {
+                            id: sub.id,
+                            name: sub.name,
+                            code: sub.code,
+                            type: sub.type || 'LECTURE',
+                            credits: sub.credits != null ? sub.credits : 3.0,
+                            weekly_lectures: sub.weekly_lectures != null ? sub.weekly_lectures : 3,
+                            weekly_practicals: sub.weekly_practicals != null ? sub.weekly_practicals : 0,
+                            duration_minutes: sub.duration_minutes != null ? sub.duration_minutes : 60
+                        };
+                    }),
+                    divisions: (s.divisions || []).map(function (d) {
+                        return {
+                            id: d.id,
+                            div_mode: 'existing',
+                            div_data: { name: d.name, capacity: d.capacity },
+                            batches: (d.batches || []).map(function (b) {
+                                return { id: b.id, name: b.name, capacity: b.capacity };
+                            })
+                        };
+                    })
+                };
+            });
+            isDirty = false;
+            renderBulkSemesters();
+        })
+        .catch(function () {
+            if (token !== loadRequestToken) return;
+            if (loadingEl) loadingEl.classList.add('hidden');
+        });
+}
+
+function getAcademicYearStartNumber() {
+    var el = document.getElementById('bulkAcademicYearStart');
+    var raw = el ? el.value.trim().replace('–', '-') : '2026-2027';
+    var first = raw.split('-')[0].trim();
+    var yr = parseInt(first, 10);
+    return (!isNaN(yr) && first.length === 4) ? yr : 2026;
+}
+
+function computeAcademicYear(semNum) {
+    var n = Math.max(1, parseInt(semNum, 10) || 1);
+    var offset = Math.floor((n - 1) / 2);
+    var startYr = getAcademicYearStartNumber() + offset;
+    return startYr + '-' + (startYr + 1);
+}
+
+function onAcademicYearStartChange() {
+    bulkSemesters.forEach(function (s) {
+        if (!s.manualAcademicYear) {
+            s.sem_data.academic_year = computeAcademicYear(s.sem_data.number);
+        }
+    });
+    if (bulkSemesters.length > 0) isDirty = true;
+    renderBulkSemesters();
+}
+
+function onTotalSemestersChange() {
+    var totalEl = document.getElementById('bulkTotalSemesters');
+    var total = Math.max(1, parseInt(totalEl ? totalEl.value : 2, 10) || 2);
+    currentProgramMaxSemesters = total;
+    var durYears = Math.max(1, Math.ceil(total / 2));
+    var durEl = document.getElementById('bulkProgramDurationDisplay');
+    if (durEl) durEl.textContent = durYears + ' Year(s)';
+    var warnEl = document.getElementById('totalSemWarning');
+    if (warnEl) warnEl.classList.toggle('hidden', total >= bulkSemesters.length);
+    while (bulkSemesters.length < total) {
+        var nextNum = bulkSemesters.length + 1;
+        bulkSemesters.push({
+            sem_mode: 'new',
+            sem_data: { number: nextNum, academic_year: computeAcademicYear(nextNum) },
+            divisions: [{ div_mode: 'new', div_data: { name: 'A', capacity: 60 }, batches: [] }]
+        });
+    }
+    isDirty = true;
+    renderBulkSemesters();
+}
+
+function addBulkSubject() {
+    bulkSubjects.push({
+        name: '',
+        code: '',
+        type: 'LECTURE',
+        credits: 3.0,
+        weekly_lectures: 3,
+        weekly_practicals: 0,
+        duration_minutes: 60
+    });
+    isDirty = true;
+    renderBulkSubjects();
+}
+
+function removeBulkSubject(idx) {
+    bulkSubjects.splice(idx, 1);
+    isDirty = true;
+    renderBulkSubjects();
+}
+
+function renderBulkSubjects() {
+    var list = document.getElementById('bulkSubjectsList');
+    var cnt = document.getElementById('bulkSubjectsCount');
+    if (cnt) cnt.textContent = bulkSubjects.length;
+    if (!list) return;
+    if (!bulkSubjects.length) {
+        list.innerHTML = '<div class="text-xs text-slate-400">No subjects added yet. Click "+ Add Subject" to add subjects.</div>';
+        return;
+    }
+    list.innerHTML = bulkSubjects.map(function (sub, idx) {
+        return '<div class="grid grid-cols-2 sm:grid-cols-7 gap-2 items-center bg-white p-2.5 rounded-lg border border-slate-200">' +
+            '<input type="text" value="' + (sub.name || '') + '" placeholder="Subject Name" onchange="bulkSubjects[' + idx + '].name=this.value.trim();isDirty=true" class="col-span-2 px-2 py-1 text-xs border border-slate-300 rounded">' +
+            '<input type="text" value="' + (sub.code || '') + '" placeholder="Code" onchange="bulkSubjects[' + idx + '].code=this.value.trim();isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
+            '<select onchange="bulkSubjects[' + idx + '].type=this.value;isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
+                '<option value="LECTURE"' + (sub.type === 'LECTURE' ? ' selected' : '') + '>Lecture</option>' +
+                '<option value="PRACTICAL"' + (sub.type === 'PRACTICAL' ? ' selected' : '') + '>Practical</option>' +
+                '<option value="TUTORIAL"' + (sub.type === 'TUTORIAL' ? ' selected' : '') + '>Tutorial</option>' +
+            '</select>' +
+            '<input type="number" min="0" value="' + sub.weekly_lectures + '" title="Weekly Lectures" onchange="bulkSubjects[' + idx + '].weekly_lectures=parseInt(this.value||0,10);isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
+            '<input type="number" min="0" value="' + sub.weekly_practicals + '" title="Weekly Practicals" onchange="bulkSubjects[' + idx + '].weekly_practicals=parseInt(this.value||0,10);isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
+            '<div class="flex items-center justify-end gap-1">' +
+                (sub.id ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">Saved</span>' : '<button type="button" onclick="removeBulkSubject(' + idx + ')" class="text-rose-600 text-[11px] font-semibold">Remove</button>') +
+            '</div>' +
+        '</div>';
+    }).join('');
+}
+
+function addSemSubject(sIdx) {
+    if (!bulkSemesters[sIdx].subjects) bulkSemesters[sIdx].subjects = [];
+    bulkSemesters[sIdx].subjects.push({
+        name: '',
+        code: '',
+        type: 'LECTURE',
+        credits: 3.0,
+        weekly_lectures: 3,
+        weekly_practicals: 0,
+        duration_minutes: 60
+    });
+    isDirty = true;
+    renderBulkSemesters();
+}
+
+function assignExistingSemSubject(sIdx, subjId) {
+    if (!subjId) return;
+    if (!bulkSemesters[sIdx].subjects) bulkSemesters[sIdx].subjects = [];
+    if (bulkSemesters[sIdx].subjects.some(function (x) { return x.id === subjId; })) return;
+    var found = bulkSubjects.find(function (x) { return x.id === subjId; });
+    if (found) {
+        bulkSemesters[sIdx].subjects.push(Object.assign({}, found));
+        isDirty = true;
+        renderBulkSemesters();
+    }
+}
+
+function removeSemSubject(sIdx, subIdx) {
+    if (!bulkSemesters[sIdx].subjects) return;
+    bulkSemesters[sIdx].subjects.splice(subIdx, 1);
+    isDirty = true;
+    renderBulkSemesters();
 }
 
 function addBulkSemester() {
+    var nextNum = bulkSemesters.length + 1;
     bulkSemesters.push({
         sem_mode: 'new',
-        sem_data: { number: bulkSemesters.length + 1, academic_year: '2026-2027' },
+        sem_data: { number: nextNum, academic_year: computeAcademicYear(nextNum) },
         divisions: [{ div_mode: 'new', div_data: { name: 'A', capacity: 60 }, batches: [] }]
     });
+    isDirty = true;
     renderBulkSemesters();
 }
 
@@ -263,26 +570,40 @@ function renderBulkSemesters() {
                             '</div>' +
                         '</div>' +
                         batchesHtml +
+                        '<div id="divErr_' + sIdx + '_' + dIdx + '" class="hidden mt-1.5 text-[11px] text-rose-600 font-medium"></div>' +
                     '</div>' +
                 '</div>' +
             '</div>';
         }).join('');
 
+        card.id = 'semCard_' + sIdx;
         card.innerHTML =
             '<div class="flex flex-wrap items-center justify-between gap-2">' +
                 '<div class="flex items-center gap-2">' +
                     '<span class="text-xs font-bold text-slate-800">Semester</span>' +
-                    '<input type="number" min="1" max="12" value="' + sem.sem_data.number + '" onchange="bulkSemesters[' + sIdx + '].sem_data.number=parseInt(this.value||1);renderBulkPreview()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-20">' +
-                    '<input type="text" value="' + sem.sem_data.academic_year + '" onchange="bulkSemesters[' + sIdx + '].sem_data.academic_year=this.value;renderBulkPreview()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-28" placeholder="2026-2027">' +
+                    '<input type="number" min="1" max="' + currentProgramMaxSemesters + '" value="' + sem.sem_data.number + '" onchange="bulkSemesters[' + sIdx + '].sem_data.number=parseInt(this.value||1,10);if(!bulkSemesters[' + sIdx + '].manualAcademicYear){bulkSemesters[' + sIdx + '].sem_data.academic_year=computeAcademicYear(bulkSemesters[' + sIdx + '].sem_data.number);}isDirty=true;renderBulkSemesters()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-20">' +
+                    '<input type="text" value="' + sem.sem_data.academic_year + '" onchange="bulkSemesters[' + sIdx + '].sem_data.academic_year=this.value.trim();bulkSemesters[' + sIdx + '].manualAcademicYear=true;isDirty=true;renderBulkPreview()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-28" placeholder="2026-2027">' +
                 '</div>' +
                 '<div class="flex items-center gap-2">' +
                     '<button type="button" onclick="addBulkDivision(' + sIdx + ')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">+ Add Division</button>' +
                     '<button type="button" onclick="removeBulkSemester(' + sIdx + ')" class="text-rose-600 text-xs font-semibold">Remove</button>' +
                 '</div>' +
             '</div>' +
+            '<div id="semErr_' + sIdx + '" class="' + (sem.sem_data.number > currentProgramMaxSemesters || sem.sem_data.number < 1 ? '' : 'hidden ') + 'text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">' +
+                (sem.sem_data.number > currentProgramMaxSemesters ? ('Semester number (' + sem.sem_data.number + ') cannot exceed the maximum of ' + currentProgramMaxSemesters + ' for this Program.') : (sem.sem_data.number < 1 ? 'Semester number must be at least 1.' : '')) +
+            '</div>' +
             '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">' + divsHtml + '</div>';
         container.appendChild(card);
     });
+    var submitBtn = document.getElementById('bulkSubmitBtn');
+    if (submitBtn) {
+        var hasSemErr = bulkSemesters.some(function (s) {
+            return s.sem_data.number > currentProgramMaxSemesters || s.sem_data.number < 1;
+        });
+        submitBtn.disabled = hasSemErr;
+        submitBtn.classList.toggle('opacity-50', hasSemErr);
+        submitBtn.classList.toggle('cursor-not-allowed', hasSemErr);
+    }
     renderBulkPreview();
 }
 
@@ -303,6 +624,27 @@ function renderBulkPreview() {
         var dList = s.divisions.map(function (d) { return d.div_data.name; }).join(', ');
         return '<div><strong>Semester ' + s.sem_data.number + ' (' + s.sem_data.academic_year + '):</strong> ' + (dList || 'No divisions') + '</div>';
     }).join('');
+}
+
+function formatBulkErrors(errObj) {
+    if (!errObj) return 'Validation failed.';
+    if (typeof errObj === 'string') return errObj;
+    var msgs = [];
+    Object.keys(errObj).forEach(function (k) {
+        var val = errObj[k];
+        if (typeof val === 'string') {
+            msgs.push(val);
+        } else if (Array.isArray(val)) {
+            msgs.push(val.join(' '));
+        } else if (val && typeof val === 'object') {
+            Object.keys(val).forEach(function (subK) {
+                var subVal = val[subK];
+                if (Array.isArray(subVal)) msgs.push(subVal.join(' '));
+                else if (typeof subVal === 'string') msgs.push(subVal);
+            });
+        }
+    });
+    return msgs.join(' ') || 'Validation failed.';
 }
 
 function submitBulkWizard() {
@@ -334,6 +676,8 @@ function submitBulkWizard() {
             dept_id: deptId,
             prog_mode: 'select',
             prog_id: progId,
+            total_semesters: document.getElementById('bulkTotalSemesters') ? document.getElementById('bulkTotalSemesters').value : null,
+            academic_year_start: document.getElementById('bulkAcademicYearStart').value.trim(),
             semesters: bulkSemesters
         })
     })
@@ -341,11 +685,55 @@ function submitBulkWizard() {
     .then(function (res) {
         btn.disabled = false;
         if (res.ok && res.data.success) {
-            okBox.textContent = 'Created ' + res.data.created.semesters + ' semester(s), ' + res.data.created.divisions + ' division(s), ' + res.data.created.batches + ' batch(es).';
+            isDirty = false;
+            var c = res.data.created || { semesters: 0, divisions: 0, batches: 0 };
+            var u = res.data.updated || { semesters: 0, divisions: 0, batches: 0 };
+            okBox.textContent = 'Saved! Created: ' + c.semesters + ' semester(s), ' + c.divisions + ' division(s), ' + c.batches + ' batch(es). Updated: ' + u.semesters + ' semester(s), ' + u.divisions + ' division(s), ' + u.batches + ' batch(es).';
             okBox.classList.remove('hidden');
+            if (progId) loadProgramHierarchy(progId);
         } else {
-            errBox.textContent = JSON.stringify(res.data.errors || res.data.error || 'Bulk creation failed.');
-            errBox.classList.remove('hidden');
+            var errs = res.data.errors || {};
+            var unmapped = [];
+            var firstErrEl = null;
+            document.querySelectorAll('[id^="semErr_"],[id^="divErr_"]').forEach(function (el) {
+                el.classList.add('hidden');
+                el.textContent = '';
+            });
+            var footerErr = document.getElementById('bulkFooterErrorBox');
+            if (footerErr) footerErr.classList.add('hidden');
+
+            Object.keys(errs).forEach(function (key) {
+                var msg = formatBulkErrors(errs[key]);
+                var mDiv = key.match(/^semester_(\d+)_div_(\d+)(?:_batches|_batch_\d+)?$/);
+                var mSem = key.match(/^semester_(\d+)$/);
+                if (mDiv) {
+                    var divErrEl = document.getElementById('divErr_' + mDiv[1] + '_' + mDiv[2]);
+                    if (divErrEl) {
+                        divErrEl.textContent = msg;
+                        divErrEl.classList.remove('hidden');
+                        if (!firstErrEl) firstErrEl = divErrEl;
+                        return;
+                    }
+                } else if (mSem) {
+                    var semErrEl = document.getElementById('semErr_' + mSem[1]);
+                    if (semErrEl) {
+                        semErrEl.textContent = msg;
+                        semErrEl.classList.remove('hidden');
+                        if (!firstErrEl) firstErrEl = document.getElementById('semCard_' + mSem[1]) || semErrEl;
+                        return;
+                    }
+                }
+                unmapped.push(msg);
+            });
+
+            if (unmapped.length && footerErr) {
+                footerErr.textContent = unmapped.join(' ');
+                footerErr.classList.remove('hidden');
+                if (!firstErrEl) firstErrEl = footerErr;
+            }
+            if (firstErrEl && typeof firstErrEl.scrollIntoView === 'function') {
+                firstErrEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
         }
     })
     .catch(function () {
