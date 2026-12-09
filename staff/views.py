@@ -3009,41 +3009,64 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             # Build structured constraints from form toggles
             all_constraints = list(interpreted_constraints)
 
-            # 1. Lunch Break Constraint (Exclude lunch interval across divisions or target division)
+            # 1. Lunch Break Constraint (skip if ProgramScheduleConfig already enforces the same lunch interval)
+            prog_cfg = getattr(semester.program, "schedule_config", None)
+            cfg_lunch_s = prog_cfg.lunch_start.strftime("%H:%M:%S") if (prog_cfg and prog_cfg.lunch_start) else None
+            cfg_lunch_e = prog_cfg.lunch_end.strftime("%H:%M:%S") if (prog_cfg and prog_cfg.lunch_end) else None
             if lunch_start and lunch_end:
                 l_s = f"{lunch_start}:00" if len(lunch_start) == 5 else lunch_start
                 l_e = f"{lunch_end}:00" if len(lunch_end) == 5 else lunch_end
-                div_ids = [division.id] if division else [d.id for d in Division.objects.filter(semester=semester)]
-                for d_id in div_ids:
-                    for d_day in working_days:
-                        all_constraints.append({
-                            "constraint_type": "DIVISION_TIME_RESTRICTION",
-                            "division_id": str(d_id),
-                            "day": d_day,
-                            "start_time": l_s,
-                            "end_time": l_e,
-                            "mode": "AVOID",
-                            "raw_instruction": f"Scheduled lunch break from {lunch_start} to {lunch_end}",
-                        })
+                if not (cfg_lunch_s == l_s and cfg_lunch_e == l_e):
+                    div_ids = [division.id] if division else [d.id for d in Division.objects.filter(semester=semester)]
+                    for d_id in div_ids:
+                        for d_day in working_days:
+                            all_constraints.append({
+                                "constraint_type": "DIVISION_TIME_RESTRICTION",
+                                "division_id": str(d_id),
+                                "day": d_day,
+                                "start_time": l_s,
+                                "end_time": l_e,
+                                "mode": "AVOID",
+                                "raw_instruction": f"Scheduled lunch break from {lunch_start} to {lunch_end}",
+                            })
 
-            # 2. Practical Period Preference
+            # 2. Practical Period Preference (detect conflict with NL preferences)
             if prefer_practicals in ("AFTERNOON", "MORNING"):
-                all_constraints.append({
-                    "constraint_type": "SESSION_TIME_PREFERENCE",
-                    "session_type": "PRACTICAL",
-                    "time_range": prefer_practicals,
-                    "mode": "PREFER",
-                    "raw_instruction": f"Prefer practical sessions in the {prefer_practicals.lower()}",
-                })
+                nl_prac_ranges = set()
+                for c in interpreted_constraints:
+                    if str(c.get("constraint_type", "")).upper() == "SESSION_TIME_PREFERENCE":
+                        tr = str(c.get("time_range", "")).upper()
+                        raw_i = str(c.get("raw_instruction", "")).upper()
+                        if tr in ("AFTERNOON", "MORNING"):
+                            nl_prac_ranges.add(tr)
+                        elif "AFTERNOON" in raw_i:
+                            nl_prac_ranges.add("AFTERNOON")
+                        elif "MORNING" in raw_i:
+                            nl_prac_ranges.add("MORNING")
+                if nl_prac_ranges and prefer_practicals not in nl_prac_ranges:
+                    parse_errors.append(
+                        f"Preference conflict: Dropdown prefers {prefer_practicals.title()} practicals, "
+                        f"but natural language specifies {', '.join(r.title() for r in sorted(nl_prac_ranges))}. Please resolve the conflict."
+                    )
+                elif prefer_practicals not in nl_prac_ranges:
+                    all_constraints.append({
+                        "constraint_type": "SESSION_TIME_PREFERENCE",
+                        "session_type": "PRACTICAL",
+                        "time_range": prefer_practicals,
+                        "mode": "PREFER",
+                        "raw_instruction": f"Prefer practical sessions in the {prefer_practicals.lower()}",
+                    })
 
             # Handle PREVIEW action (Staff reviewing understood constraints without generating yet)
-            if action == "parse_preview":
+            if action == "parse_preview" or parse_errors:
                 return render(
                     request,
                     self.template_name,
                     {
                         "form": form,
-                        "preview_mode": True,
+                        "preview_mode": action == "parse_preview" and not parse_errors,
+                        "generation_failed": action == "generate" and bool(parse_errors),
+                        "errors": parse_errors if action == "generate" else [],
                         "interpreted_constraints": all_constraints,
                         "parse_errors": parse_errors,
                     },
@@ -3136,14 +3159,17 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             else:
                 errors = result.get("errors", ["Infeasible timetable."])
                 conflicts = result.get("conflicts", [])
+                diagnostics = result.get("diagnostics", [])
                 return render(
                     request,
                     self.template_name,
                     {
                         "form": form,
                         "generation_failed": True,
+                        "solver_status": status_res,
                         "errors": errors,
                         "conflicts": conflicts,
+                        "diagnostics": diagnostics,
                         "interpreted_constraints": all_constraints,
                         "parse_errors": parse_errors,
                     },

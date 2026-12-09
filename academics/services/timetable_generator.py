@@ -284,14 +284,89 @@ class TimetableGenerationService:
             TimetableSolver.STATUS_FEASIBLE,
             TimetableSolver.STATUS_OPTIMAL,
         ):
+            status_val = solver_result.get("status", TimetableSolver.STATUS_INFEASIBLE)
+            diagnostics = self._build_infeasibility_diagnostics(solver_input=solver_input, status=status_val)
             return {
-                "status": solver_result.get("status", TimetableSolver.STATUS_INFEASIBLE),
+                "status": status_val,
                 "errors": solver_result.get("errors", ["Timetable generation is infeasible."]),
                 "conflicts": solver_result.get("conflicts", []),
+                "diagnostics": diagnostics,
             }
 
         # 9. Atomic Database Persistence (Timetable + TimetableSlots + Conflict Detection)
         return self._persist_draft_timetable(semester=semester, solver_result=solver_result)
+
+    def _build_infeasibility_diagnostics(
+        self,
+        solver_input: Dict[str, Any],
+        status: str,
+    ) -> List[Dict[str, Any]]:
+        """Builds evidence-backed diagnostic hints for unsuccessful solver outcomes."""
+        if status == TimetableSolver.STATUS_MODEL_INVALID:
+            return [{
+                "code": "MODEL_INVALID",
+                "severity": "ERROR",
+                "message": "The solver model configuration was invalid.",
+                "related_resource": "SolverConfig",
+                "suggestion": "Verify schedule start/end times, period duration, and constraint definitions.",
+                "confidence": "HIGH",
+            }]
+        if status == TimetableSolver.STATUS_UNKNOWN:
+            return [{
+                "code": "SOLVER_UNKNOWN",
+                "severity": "WARNING",
+                "message": "The solver could not find a solution within the configured time limit.",
+                "related_resource": "TimetableSolver",
+                "suggestion": "Increase solver time limit or relax soft/schedule constraints.",
+                "confidence": "MEDIUM",
+            }]
+
+        diagnostics: List[Dict[str, Any]] = []
+        teachers_raw = solver_input.get("teachers", [])
+        teachers = teachers_raw.values() if isinstance(teachers_raw, dict) else teachers_raw
+        sessions = solver_input.get("sessions", [])
+        for t in teachers:
+            t_id = t.get("id") if isinstance(t, dict) else (getattr(t, "id", None) or getattr(t, "teacher_id", None))
+            t_name = t.get("name", t_id) if isinstance(t, dict) else getattr(t, "name", t_id)
+            t_week_cap = t.get("max_periods_per_week") if isinstance(t, dict) else getattr(t, "max_periods_per_week", None)
+            t_leaves = t.get("leave_days") if isinstance(t, dict) else getattr(t, "leave_days", None)
+            t_unavail = t.get("unavailable_slots") if isinstance(t, dict) else getattr(t, "unavailable_slots", None)
+            if t_week_cap is not None:
+                eligible_periods = sum(
+                    s.duration_slots for s in sessions if t_id in (getattr(s, "eligible_teacher_ids", None) or getattr(s, "eligible_teachers", None) or [])
+                )
+                if eligible_periods > 0 and t_week_cap < eligible_periods and all(
+                    len(getattr(s, "eligible_teacher_ids", None) or getattr(s, "eligible_teachers", None) or []) == 1
+                    for s in sessions if t_id in (getattr(s, "eligible_teacher_ids", None) or getattr(s, "eligible_teachers", None) or [])
+                ):
+                    diagnostics.append({
+                        "code": "TEACHER_WORKLOAD_CAP",
+                        "severity": "ERROR",
+                        "message": f"Teacher '{t_name}' has weekly cap {t_week_cap} but requires {eligible_periods} periods.",
+                        "related_resource": f"Teacher:{t_id}",
+                        "suggestion": "Increase weekly workload cap or assign another eligible teacher.",
+                        "confidence": "HIGH",
+                    })
+            if t_leaves or t_unavail:
+                diagnostics.append({
+                    "code": "TEACHER_AVAILABILITY_OR_LEAVE",
+                    "severity": "WARNING",
+                    "message": f"Teacher '{t_name}' has availability or approved leave restrictions.",
+                    "related_resource": f"Teacher:{t_id}",
+                    "suggestion": "Review teacher availability and approved leave dates.",
+                    "confidence": "MEDIUM",
+                })
+
+        if not diagnostics:
+            diagnostics.append({
+                "code": "COMBINED_CONSTRAINTS",
+                "severity": "ERROR",
+                "message": "The combined scheduling constraints (schedule boundaries, breaks, rooms, and teacher availability) could not be satisfied simultaneously.",
+                "related_resource": "Semester",
+                "suggestion": "Review lunch/break intervals, room availability, and teacher assignments.",
+                "confidence": "LOW",
+            })
+        return diagnostics
 
     def _load_solver_resources(
         self,
