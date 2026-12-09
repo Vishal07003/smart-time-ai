@@ -52,6 +52,7 @@ class TimetableGenerationService:
         self.academic_year = str(academic_year).strip()
         self.created_by = created_by
         self.config = config or SolverConfig()
+        self._has_explicit_config = config is not None
         self.constraints = constraints or []
         self.division_id = division_id
         self.effective_start_date = effective_start_date
@@ -72,6 +73,25 @@ class TimetableGenerationService:
                 "conflicts": [],
             }
 
+        prog_cfg = getattr(semester.program, "schedule_config", None)
+        if prog_cfg is not None and not self._has_explicit_config:
+            day_map = {
+                "MON": "MONDAY",
+                "TUE": "TUESDAY",
+                "WED": "WEDNESDAY",
+                "THU": "THURSDAY",
+                "FRI": "FRIDAY",
+                "SAT": "SATURDAY",
+                "SUN": "SUNDAY",
+            }
+            mapped_days = [day_map.get(str(d).upper(), str(d).upper()) for d in (prog_cfg.working_days or [])]
+            self.config = SolverConfig(
+                days=mapped_days,
+                daily_start_time=prog_cfg.daily_start_time.strftime("%H:%M:%S"),
+                daily_end_time=prog_cfg.daily_end_time.strftime("%H:%M:%S"),
+                slot_duration_minutes=prog_cfg.period_duration_minutes,
+            )
+
         # 2. Load Divisions and Batches
         div_qs = Division.objects.filter(semester=semester)
         if self.division_id:
@@ -84,12 +104,43 @@ class TimetableGenerationService:
                 "conflicts": [],
             }
 
-        # 3. Load Subjects for Semester Program
-        subjects = list(Subject.objects.filter(program=semester.program))
+        if prog_cfg is not None:
+            from types import SimpleNamespace
+
+            restricted_intervals = []
+            if prog_cfg.lunch_start and prog_cfg.lunch_end:
+                restricted_intervals.append((
+                    prog_cfg.lunch_start.strftime("%H:%M:%S"),
+                    prog_cfg.lunch_end.strftime("%H:%M:%S"),
+                ))
+            for brk in (prog_cfg.break_intervals or []):
+                if isinstance(brk, dict) and brk.get("start") and brk.get("end"):
+                    s_t = brk["start"] if len(brk["start"]) == 8 else f"{brk['start']}:00"
+                    e_t = brk["end"] if len(brk["end"]) == 8 else f"{brk['end']}:00"
+                    restricted_intervals.append((s_t, e_t))
+            for div in divisions:
+                div_id_str = str(div.id)
+                for day in self.config.days:
+                    for start_str, end_str in restricted_intervals:
+                        self.config.custom_constraints.append(
+                            SimpleNamespace(
+                                constraint_type="DIVISION_TIME_RESTRICTION",
+                                target_id=div_id_str,
+                                preferred_day=day,
+                                preferred_start_time=start_str,
+                                preferred_end_time=end_str,
+                                mode="AVOID",
+                                is_hard=True,
+                                penalty_weight=100,
+                            )
+                        )
+
+        # 3. Load Subjects assigned to this Semester (strict Semester.subjects scope)
+        subjects = list(semester.subjects.filter(program=semester.program).order_by("code"))
         if not subjects:
             return {
                 "status": TimetableSolver.STATUS_INFEASIBLE,
-                "errors": [f"No subjects found for program '{semester.program}'."],
+                "errors": [f"No subjects assigned to semester '{semester}'."],
                 "conflicts": [],
             }
 
@@ -100,6 +151,7 @@ class TimetableGenerationService:
             subject_id__in=subject_ids
         ).select_related("teacher", "teacher__user", "subject")
 
+        ts_by_subject: Dict[str, List[Any]] = {str(s.id): [] for s in subjects}
         qualified_teachers_by_subject: Dict[str, List[Any]] = {
             str(s.id): [] for s in subjects
         }
@@ -109,6 +161,7 @@ class TimetableGenerationService:
         for ts in teacher_subject_qs:
             subj_id_str = str(ts.subject_id)
             teacher_id_str = str(ts.teacher_id)
+            ts_by_subject.setdefault(subj_id_str, []).append(ts)
             qualified_teachers_by_subject.setdefault(subj_id_str, []).append(ts.teacher)
             all_assigned_teachers_dict[teacher_id_str] = ts.teacher
             teacher_qualified_subjects.setdefault(teacher_id_str, []).append(subj_id_str)
@@ -122,6 +175,12 @@ class TimetableGenerationService:
         for div in divisions:
             batches = list(div.batches.all())
             for subj in subjects:
+                ts_list = ts_by_subject.get(str(subj.id), [])
+                tier1 = [ts.teacher for ts in ts_list if ts.division_id == div.id and ts.academic_year == self.academic_year]
+                tier2 = [ts.teacher for ts in ts_list if ts.division_id == div.id and not ts.academic_year]
+                tier3 = [ts.teacher for ts in ts_list if ts.division_id is None and not ts.academic_year]
+                div_eligible = tier1 or tier2 or tier3
+                allowed_tids = [str(t.id) for t in div_eligible] if div_eligible else None
                 weekly_lectures = subj.weekly_lectures or 0
                 weekly_practicals = subj.weekly_practicals or 0
 
@@ -144,16 +203,22 @@ class TimetableGenerationService:
                             "batch_id": None,
                             "session_type": "LECTURE",
                             "duration_slots": 1,
+                            "allowed_teacher_ids": allowed_tids,
                         }
                     )
 
                 # Expand Practicals (1 requirement per weekly practical per batch, or per division if no batches)
                 if weekly_practicals > 0:
                     slot_dur = max(1, self.config.slot_duration_minutes)
-                    prac_duration_slots = max(
-                        1,
-                        math.ceil((subj.duration_minutes or slot_dur) / slot_dur),
-                    )
+                    if subj.duration_minutes:
+                        prac_duration_slots = max(
+                            1,
+                            math.ceil(subj.duration_minutes / slot_dur),
+                        )
+                    elif prog_cfg and getattr(prog_cfg, "default_practical_periods", None):
+                        prac_duration_slots = max(1, int(prog_cfg.default_practical_periods))
+                    else:
+                        prac_duration_slots = 1
                     if batches:
                         for batch in batches:
                             for j in range(1, weekly_practicals + 1):
@@ -165,6 +230,7 @@ class TimetableGenerationService:
                                         "batch_id": str(batch.id),
                                         "session_type": "PRACTICAL",
                                         "duration_slots": prac_duration_slots,
+                                        "allowed_teacher_ids": allowed_tids,
                                     }
                                 )
                     else:
@@ -177,6 +243,7 @@ class TimetableGenerationService:
                                     "batch_id": None,
                                     "session_type": "PRACTICAL",
                                     "duration_slots": prac_duration_slots,
+                                    "allowed_teacher_ids": allowed_tids,
                                 }
                             )
 
@@ -240,6 +307,19 @@ class TimetableGenerationService:
             availabilities = list(
                 TeacherAvailability.objects.filter(teacher=t_profile, is_available=False)
             )
+            # Cross-program/semester protection: treat external PUBLISHED slots as unavailable
+            from types import SimpleNamespace
+            target_sem_id = divisions[0].semester_id if divisions else None
+            ext_pub_qs = TimetableSlot.objects.filter(
+                timetable__status=Timetable.Status.PUBLISHED,
+                teacher=t_profile,
+            )
+            if target_sem_id:
+                ext_pub_qs = ext_pub_qs.exclude(timetable__semester_id=target_sem_id)
+            for ps in ext_pub_qs:
+                availabilities.append(
+                    SimpleNamespace(day=ps.day, start_time=ps.start_time, end_time=ps.end_time)
+                )
             leaves = list(
                 TeacherLeave.objects.filter(teacher=t_profile, status=TeacherLeave.Status.APPROVED)
             )
@@ -254,6 +334,8 @@ class TimetableGenerationService:
                 {
                     "id": t_id,
                     "name": t_profile.user.get_full_name() or t_profile.user.username,
+                    "max_periods_per_day": t_profile.max_periods_per_day,
+                    "max_periods_per_week": t_profile.max_periods_per_week,
                     "employee_code": t_profile.employee_code,
                     "qualified_subject_ids": teacher_qualified_subjects.get(t_id, []),
                     "unavailable_slots": [
