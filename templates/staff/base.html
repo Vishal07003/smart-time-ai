@@ -598,5 +598,34 @@
             initSearchableSelects();
         });
     </script>
+    <script>
+    window.toggleSmartTooltip = function (btn, event) {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
+        }
+        var box = btn && btn.parentElement ? btn.parentElement.querySelector('.info-tip-box, .bs-tip-box, [data-smart-tooltip-box]') : null;
+        if (!box) return;
+        var wasOpen = !box.classList.contains('hidden');
+        document.querySelectorAll('.info-tip-box, .bs-tip-box, [data-smart-tooltip-box]').forEach(function (el) {
+            el.classList.add('hidden');
+        });
+        if (!wasOpen) box.classList.remove('hidden');
+    };
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest('.info-tip-btn, .bs-tip-btn, [data-smart-tooltip-btn]')) {
+            document.querySelectorAll('.info-tip-box, .bs-tip-box, [data-smart-tooltip-box]').forEach(function (el) {
+                el.classList.add('hidden');
+            });
+        }
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            document.querySelectorAll('.info-tip-box, .bs-tip-box, [data-smart-tooltip-box]').forEach(function (el) {
+                el.classList.add('hidden');
+            });
+        }
+    });
+    </script>
 </body>
 </html>
