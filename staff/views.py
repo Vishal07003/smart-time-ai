@@ -252,8 +252,7 @@ class TeacherListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 def _teacher_form_context():
@@ -445,8 +444,7 @@ class TeacherDetailView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class TeacherToggleStatusView(StaffRequiredMixin, View):
@@ -583,8 +581,7 @@ class StudentListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class StudentCreateView(StaffRequiredMixin, View):
@@ -703,8 +700,7 @@ class StudentDetailView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class StudentToggleStatusView(StaffRequiredMixin, View):
@@ -799,8 +795,7 @@ class AcademicDepartmentListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class AcademicDepartmentCreateView(StaffRequiredMixin, View):
@@ -898,8 +893,7 @@ class AcademicProgramListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class AcademicProgramCreateView(StaffRequiredMixin, View):
@@ -1009,8 +1003,7 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class AcademicSemesterCreateView(StaffRequiredMixin, View):
@@ -1119,8 +1112,7 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class AcademicDivisionCreateView(StaffRequiredMixin, View):
@@ -1227,8 +1219,7 @@ class AcademicBatchListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class AcademicBatchCreateView(StaffRequiredMixin, View):
@@ -1357,8 +1348,7 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class AcademicSubjectCreateView(StaffRequiredMixin, View):
@@ -1442,8 +1432,7 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 
@@ -1760,7 +1749,7 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
     Department -> Program -> Semester -> Division -> Practical Batch (optional)
     """
 
-    template_name = "staff/academic/wizard.html"
+    template_name = "staff/academic/bulk_create.html"
 
     def get_initial_hierarchy(self):
         departments = Department.objects.all().order_by("name")
@@ -1873,8 +1862,7 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
     def post(self, request, *args, **kwargs):
         import json
@@ -2321,8 +2309,7 @@ class ClassroomListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class ClassroomCreateView(StaffRequiredMixin, View):
@@ -2438,8 +2425,7 @@ class LaboratoryListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class LaboratoryCreateView(StaffRequiredMixin, View):
@@ -2575,8 +2561,7 @@ class TimetableListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class TimetableCreateView(StaffRequiredMixin, View):
@@ -2767,8 +2752,7 @@ class TimetableDetailView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class TimetableSlotCreateView(StaffRequiredMixin, View):
@@ -3235,8 +3219,7 @@ class TimetableConflictListView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
     def post(self, request, *args, **kwargs):
         # Action handler: re-run conflict detection or update status
@@ -3562,8 +3545,7 @@ class TimetableVersionHistoryView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class TimetableChangeLogView(StaffRequiredMixin, View):
@@ -3615,8 +3597,7 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
         }
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        tpl = "staff/academic/bulk_create.html" if request.GET.get("mode") == "bulk" else self.template_name
-        return render(request, tpl, context)
+        return render(request, self.template_name, context)
 
 
 class SubstitutionManageView(StaffRequiredMixin, View):
