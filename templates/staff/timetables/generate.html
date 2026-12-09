@@ -30,19 +30,45 @@
         </div>
 
         {% if generation_failed %}
-            <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-2">
+            <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-3">
                 <div class="font-bold flex items-center gap-2">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                    <span>Generation Failed / Infeasible</span>
+                    <span>Generation Failed ({{ solver_status|default:"INFEASIBLE" }})</span>
                 </div>
-                <ul class="list-disc list-inside space-y-1 pl-1">
-                    {% for err in errors %}
-                        <li>{{ err }}</li>
-                    {% endfor %}
-                    {% for c in conflicts %}
-                        <li>{{ c }}</li>
-                    {% endfor %}
-                </ul>
+                {% if errors or conflicts %}
+                    <div class="space-y-1">
+                        <div class="font-semibold text-red-800">Confirmed Errors</div>
+                        <ul class="list-disc list-inside space-y-1 pl-1">
+                            {% for err in errors %}
+                                <li>{{ err }}</li>
+                            {% endfor %}
+                            {% for c in conflicts %}
+                                <li>{{ c }}</li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                {% endif %}
+                {% if diagnostics %}
+                    <div class="space-y-2 pt-2 border-t border-red-200/70">
+                        <div class="font-semibold text-amber-900">Diagnostic Hints (Estimated Bottlenecks)</div>
+                        <div class="space-y-2">
+                            {% for d in diagnostics %}
+                                <div class="p-2.5 rounded-lg bg-white/80 border border-red-200/80 text-slate-700 space-y-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase {% if d.severity == 'ERROR' %}bg-rose-100 text-rose-700{% else %}bg-amber-100 text-amber-800{% endif %}">{{ d.severity|default:"INFO" }}</span>
+                                        {% if d.confidence %}<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">Confidence: {{ d.confidence }}</span>{% endif %}
+                                        {% if d.related_resource %}<span class="text-[10px] font-medium text-slate-500">{{ d.related_resource }}</span>{% endif %}
+                                    </div>
+                                    <div class="font-medium text-slate-800">{{ d.message }}</div>
+                                    {% if d.suggestion %}<div class="text-[11px] text-indigo-700">Suggestion: {{ d.suggestion }}</div>{% endif %}
+                                </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                {% endif %}
+                {% if not errors and not conflicts and not diagnostics %}
+                    <p>No valid schedule could be found under the current constraints. Review teacher assignments, availability, and schedule settings.</p>
+                {% endif %}
             </div>
         {% endif %}
 
