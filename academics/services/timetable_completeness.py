@@ -15,7 +15,7 @@ def validate_timetable_completeness(timetable):
     else:
         divisions = list(Division.objects.filter(semester=timetable.semester).order_by("name"))
 
-    subjects = list(Subject.objects.filter(program=timetable.semester.program).order_by("code"))
+    subjects = list(timetable.semester.subjects.filter(program=timetable.semester.program).order_by("code"))
 
     counts = {}
     for s in slots:
