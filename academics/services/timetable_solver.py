@@ -163,6 +163,19 @@ class OptimizationConfig:
     daily_load_balance_weight: int = 10
     preservation_weight: int = 5
 
+    def __post_init__(self):
+        for fname in (
+            "subject_distribution_weight",
+            "consecutive_subject_weight",
+            "teacher_consecutive_weight",
+            "division_gap_weight",
+            "daily_load_balance_weight",
+            "preservation_weight",
+        ):
+            val = getattr(self, fname)
+            if val < 0:
+                raise ValueError(f"{fname} must be >= 0 (got {val}).")
+
 
 @dataclass
 class SolverConfig:
@@ -197,6 +210,7 @@ class TimetableSolver:
     STATUS_OPTIMAL = "OPTIMAL"
     STATUS_FEASIBLE = "FEASIBLE"
     STATUS_INFEASIBLE = "INFEASIBLE"
+    STATUS_MODEL_INVALID = "MODEL_INVALID"
     STATUS_UNKNOWN = "UNKNOWN"
 
     def __init__(self, config: Optional[SolverConfig] = None):
@@ -826,6 +840,8 @@ class TimetableSolver:
                             if pref.target_id and s.subject_id != pref.target_id:
                                 match_session = False
                         elif pref.constraint_type == "DIVISION_TIME_RESTRICTION":
+                            if getattr(pref, "is_hard", False):
+                                continue
                             if pref.target_id and s.division_id != pref.target_id:
                                 match_session = False
 
@@ -853,6 +869,27 @@ class TimetableSolver:
                                 term = x_var * pref.penalty_weight
                                 penalties.append(term)
                                 penalty_terms["natural_language_preferences"].append(term)
+
+            # Hard DIVISION_TIME_RESTRICTION (e.g. ProgramScheduleConfig lunch & break intervals)
+            for pref in (self.config.custom_constraints or []):
+                if (
+                    getattr(pref, "constraint_type", None) == "DIVISION_TIME_RESTRICTION"
+                    and getattr(pref, "mode", None) == "AVOID"
+                    and getattr(pref, "is_hard", False)
+                ):
+                    p_start = _normalize_time_str(pref.preferred_start_time) if pref.preferred_start_time else None
+                    p_end = _normalize_time_str(pref.preferred_end_time) if pref.preferred_end_time else None
+                    for s in sessions:
+                        if pref.target_id and s.division_id != pref.target_id:
+                            continue
+                        for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                            if pref.preferred_day and block_slots[0].day != pref.preferred_day:
+                                continue
+                            if p_start and p_end:
+                                b_start = _normalize_time_str(block_slots[0].start_time)
+                                b_end = _normalize_time_str(block_slots[-1].end_time)
+                                if b_start < p_end and b_end > p_start:
+                                    model.Add(x_var == 0)
 
             # 7. EXISTING_ASSIGNMENT_PRESERVATION (Phase A5)
             # Small tie-breaking penalty for changing an existing timetable assignment,
@@ -902,6 +939,8 @@ class TimetableSolver:
             status_str = self.STATUS_FEASIBLE
         elif solver_status == cp_model.INFEASIBLE:
             status_str = self.STATUS_INFEASIBLE
+        elif solver_status == cp_model.MODEL_INVALID:
+            status_str = self.STATUS_MODEL_INVALID
         else:
             status_str = self.STATUS_UNKNOWN
 
