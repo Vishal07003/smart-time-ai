@@ -141,6 +141,13 @@
                             <p class="text-xs text-red-600 mt-1">{{ form.division.errors.0 }}</p>
                         {% endif %}
                     </div>
+                    <div>
+                        <label for="{{ form.periods_per_day.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Periods per Day
+                        </label>
+                        {{ form.periods_per_day }}
+                        <p class="text-[11px] text-slate-400 mt-1">Default: 5 occupied periods/day (lectures + practicals).</p>
+                    </div>
                 </div>
             </div>
 
@@ -225,6 +232,12 @@
 
             <!-- SECTION 3: Scheduling Preferences -->
             <div class="space-y-4">
+            <details class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-4">
+                <summary class="cursor-pointer text-xs font-bold text-slate-700 select-none flex items-center justify-between">
+                    <span>Advanced Preferences (Optional)</span>
+                    <span class="text-[11px] font-normal text-slate-400">Click to expand</span>
+                </summary>
+                <div class="pt-3 space-y-6">
                 <div class="flex items-center gap-2 pb-2 border-b border-slate-100">
                     <span class="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">3</span>
                     <h3 class="text-sm font-bold text-slate-800 tracking-tight">Preferences & Optimization Weights</h3>
@@ -287,6 +300,8 @@
                     </button>
                 </div>
             </div>
+            </div>
+            </details>
 
             <!-- SECTION 5: Interpreted Constraints Review -->
             {% if interpreted_constraints %}
