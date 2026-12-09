@@ -3484,6 +3484,13 @@ class TimetableGenerateForm(forms.Form):
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "min": "1", "max": "12"}
         ),
     )
+    monday_periods = forms.IntegerField(required=False, initial=6, min_value=1, max_value=12, widget=forms.NumberInput(attrs={"class": "w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white", "min": "1", "max": "12"}))
+    tuesday_periods = forms.IntegerField(required=False, initial=6, min_value=1, max_value=12, widget=forms.NumberInput(attrs={"class": "w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white", "min": "1", "max": "12"}))
+    wednesday_periods = forms.IntegerField(required=False, initial=6, min_value=1, max_value=12, widget=forms.NumberInput(attrs={"class": "w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white", "min": "1", "max": "12"}))
+    thursday_periods = forms.IntegerField(required=False, initial=6, min_value=1, max_value=12, widget=forms.NumberInput(attrs={"class": "w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white", "min": "1", "max": "12"}))
+    friday_periods = forms.IntegerField(required=False, initial=6, min_value=1, max_value=12, widget=forms.NumberInput(attrs={"class": "w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white", "min": "1", "max": "12"}))
+    saturday_periods = forms.IntegerField(required=False, initial=5, min_value=1, max_value=12, widget=forms.NumberInput(attrs={"class": "w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white", "min": "1", "max": "12"}))
+    practical_days_per_week = forms.IntegerField(required=False, initial=4, min_value=0, max_value=6, widget=forms.NumberInput(attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl bg-white", "min": "0", "max": "6"}))
     division = forms.ModelChoiceField(
         queryset=Division.objects.select_related("semester").all(),
         required=False,

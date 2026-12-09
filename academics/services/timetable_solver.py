@@ -111,6 +111,9 @@ class TeacherInfo:
     unavailable_slots: Set[Tuple[str, str, str]] = field(default_factory=set)  # (day, start_time, end_time)
     leave_days: Set[str] = field(default_factory=set)  # days where teacher has approved leave
     max_periods_per_day: Optional[int] = None
+    daily_period_limits: Optional[Dict[str, int]] = None
+    exact_practical_days: Optional[int] = None
+    excluded_practical_days: Optional[List[str]] = None
     max_periods_per_week: Optional[int] = None
 
 
@@ -201,6 +204,9 @@ class SolverConfig:
     effective_start_date: Optional[date] = None
     effective_end_date: Optional[date] = None
     max_periods_per_day: Optional[int] = None
+    daily_period_limits: Optional[Dict[str, int]] = None
+    exact_practical_days: Optional[int] = None
+    excluded_practical_days: Optional[List[str]] = None
 
 
 class TimetableSolver:
@@ -892,11 +898,14 @@ class TimetableSolver:
                                 if b_start < p_end and b_end > p_start:
                                     model.Add(x_var == 0)
 
-            # Hard Daily Occupied-Period Capacity per Division (Phase C6.4)
-            if self.config.max_periods_per_day is not None and self.config.max_periods_per_day > 0:
+            # Hard Daily Occupied-Period Capacity per Division (Phase C6.4 / C6.5)
+            if self.config.max_periods_per_day is not None or self.config.daily_period_limits:
                 div_ids_in_sessions = {s.division_id for s in sessions}
                 for d_id in div_ids_in_sessions:
                     for day_name in slots_by_day:
+                        cap = (self.config.daily_period_limits or {}).get(day_name, self.config.max_periods_per_day)
+                        if cap is None or cap <= 0:
+                            continue
                         day_terms = []
                         for s in sessions:
                             if s.division_id != d_id:
@@ -905,7 +914,38 @@ class TimetableSolver:
                                 if block_slots[0].day == day_name:
                                     day_terms.append(x_var * len(block_slots))
                         if day_terms:
-                            model.Add(sum(day_terms) <= self.config.max_periods_per_day)
+                            model.Add(sum(day_terms) <= cap)
+
+            # Hard Exact Distinct Practical Days per Week per Division (Phase C6.5)
+            if self.config.exact_practical_days is not None and self.config.exact_practical_days >= 0:
+                prac_div_ids = {s.division_id for s in sessions if s.session_type == "PRACTICAL"}
+                for d_id in prac_div_ids:
+                    day_bools = []
+                    for day_name in slots_by_day:
+                        prac_day_vars = [
+                            x_var
+                            for s in sessions
+                            if s.division_id == d_id and s.session_type == "PRACTICAL"
+                            for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]
+                            if block_slots[0].day == day_name
+                        ]
+                        b_var = model.NewBoolVar(f"prac_day_{d_id}_{day_name}")
+                        if prac_day_vars:
+                            model.AddMaxEquality(b_var, prac_day_vars)
+                        else:
+                            model.Add(b_var == 0)
+                        day_bools.append(b_var)
+                    model.Add(sum(day_bools) == self.config.exact_practical_days)
+
+            # Hard Excluded Practical Days (Phase C7.2)
+            if self.config.excluded_practical_days:
+                excl_set = {d.upper() for d in self.config.excluded_practical_days}
+                for s in sessions:
+                    if s.session_type != "PRACTICAL":
+                        continue
+                    for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                        if block_slots[0].day in excl_set:
+                            model.Add(x_var == 0)
 
             # 7. EXISTING_ASSIGNMENT_PRESERVATION (Phase A5)
             # Small tie-breaking penalty for changing an existing timetable assignment,
