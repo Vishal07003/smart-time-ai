@@ -3081,12 +3081,14 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 subject_distribution_weight=15 if subject_dist else 0,
             )
 
+            periods_per_day = form.cleaned_data.get("periods_per_day") or 5
             solver_config = SolverConfig(
                 days=list(working_days),
                 daily_start_time=start_time,
                 daily_end_time=end_time,
                 slot_duration_minutes=slot_duration,
                 optimization=opt_config,
+                max_periods_per_day=periods_per_day,
             )
 
             try:

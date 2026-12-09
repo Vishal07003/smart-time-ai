@@ -3475,6 +3475,15 @@ class TimetableGenerateForm(forms.Form):
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400", "placeholder": "e.g. 2025-2026"}
         ),
     )
+    periods_per_day = forms.IntegerField(
+        required=False,
+        initial=5,
+        min_value=1,
+        max_value=12,
+        widget=forms.NumberInput(
+            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "min": "1", "max": "12"}
+        ),
+    )
     division = forms.ModelChoiceField(
         queryset=Division.objects.select_related("semester").all(),
         required=False,
