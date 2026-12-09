@@ -120,26 +120,11 @@ function tipHtml(label, tipText) {
     return '<label class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 mb-1">' +
         '<span>' + label + '</span>' +
         '<span class="relative inline-flex items-center group">' +
-            '<button type="button" onclick="toggleBsTip(this, event)" aria-label="' + label + ' info" class="bs-tip-btn inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 hover:bg-slate-300 text-[9px] font-bold focus:outline-none">?</button>' +
+            '<button type="button" onclick="toggleSmartTooltip(this, event)" aria-label="' + label + ' info" class="bs-tip-btn inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 hover:bg-slate-300 text-[9px] font-bold focus:outline-none">?</button>' +
             '<span role="tooltip" class="bs-tip-box hidden group-hover:block group-focus-within:block absolute bottom-full left-0 mb-1 w-48 p-2 rounded-lg bg-slate-900 text-white text-[10px] font-normal leading-snug shadow-lg z-50 pointer-events-none">' + tipText + '</span>' +
         '</span>' +
     '</label>';
 }
-
-function toggleBsTip(btn, event) {
-    if (event) { event.preventDefault(); event.stopPropagation(); }
-    var box = btn.parentElement ? btn.parentElement.querySelector('.bs-tip-box') : null;
-    if (!box) return;
-    var wasOpen = !box.classList.contains('hidden');
-    document.querySelectorAll('.bs-tip-box').forEach(function (el) { el.classList.add('hidden'); });
-    if (!wasOpen) box.classList.remove('hidden');
-}
-
-document.addEventListener('click', function (e) {
-    if (!e.target.closest('.bs-tip-btn')) {
-        document.querySelectorAll('.bs-tip-box').forEach(function (el) { el.classList.add('hidden'); });
-    }
-});
 
 function renderBsSemesters() {
     var container = document.getElementById('bsSemestersContainer');
