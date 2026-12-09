@@ -110,6 +110,8 @@ class TeacherInfo:
     qualified_subject_ids: Set[str] = field(default_factory=set)
     unavailable_slots: Set[Tuple[str, str, str]] = field(default_factory=set)  # (day, start_time, end_time)
     leave_days: Set[str] = field(default_factory=set)  # days where teacher has approved leave
+    max_periods_per_day: Optional[int] = None
+    max_periods_per_week: Optional[int] = None
 
 
 @dataclass
@@ -298,6 +300,8 @@ class TimetableSolver:
                 name=t.get("name", t_id),
                 employee_code=t.get("employee_code", t_id),
                 qualified_subject_ids={str(s) for s in t.get("qualified_subject_ids", [])},
+                max_periods_per_day=t.get("max_periods_per_day"),
+                max_periods_per_week=t.get("max_periods_per_week"),
                 unavailable_slots={
                     (u["day"].upper(), u["start_time"], u["end_time"])
                     for u in t.get("unavailable_slots", [])
@@ -595,6 +599,27 @@ class TimetableSolver:
         for (t_id, slot_idx), vars_list in teacher_slot_vars.items():
             if len(vars_list) > 1:
                 model.AddAtMostOne(vars_list)
+
+        # 2b. Teacher daily and weekly workload caps (occupied periods)
+        for t_id, t_info in teachers_by_id.items():
+            if t_info.max_periods_per_day is not None:
+                by_day: Dict[str, List[Any]] = {}
+                for entries in session_var_map.values():
+                    for x_var, block_slots, tid, _ in entries:
+                        if tid == t_id:
+                            for b_sl in block_slots:
+                                by_day.setdefault(b_sl.day, []).append(x_var)
+                for day_vars in by_day.values():
+                    model.Add(sum(day_vars) <= t_info.max_periods_per_day)
+            if t_info.max_periods_per_week is not None:
+                week_vars = [
+                    v
+                    for (tid, _), vlist in teacher_slot_vars.items()
+                    if tid == t_id
+                    for v in vlist
+                ]
+                if week_vars:
+                    model.Add(sum(week_vars) <= t_info.max_periods_per_week)
 
         # 3. Room no-overlap constraint (classroom or laboratory)
         for (r_id, slot_idx), vars_list in room_slot_vars.items():
