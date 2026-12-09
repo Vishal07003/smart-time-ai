@@ -200,6 +200,7 @@ class SolverConfig:
     custom_constraints: List[Any] = field(default_factory=list)
     effective_start_date: Optional[date] = None
     effective_end_date: Optional[date] = None
+    max_periods_per_day: Optional[int] = None
 
 
 class TimetableSolver:
@@ -890,6 +891,21 @@ class TimetableSolver:
                                 b_end = _normalize_time_str(block_slots[-1].end_time)
                                 if b_start < p_end and b_end > p_start:
                                     model.Add(x_var == 0)
+
+            # Hard Daily Occupied-Period Capacity per Division (Phase C6.4)
+            if self.config.max_periods_per_day is not None and self.config.max_periods_per_day > 0:
+                div_ids_in_sessions = {s.division_id for s in sessions}
+                for d_id in div_ids_in_sessions:
+                    for day_name in slots_by_day:
+                        day_terms = []
+                        for s in sessions:
+                            if s.division_id != d_id:
+                                continue
+                            for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                                if block_slots[0].day == day_name:
+                                    day_terms.append(x_var * len(block_slots))
+                        if day_terms:
+                            model.Add(sum(day_terms) <= self.config.max_periods_per_day)
 
             # 7. EXISTING_ASSIGNMENT_PRESERVATION (Phase A5)
             # Small tie-breaking penalty for changing an existing timetable assignment,
