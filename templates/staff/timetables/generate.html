@@ -148,6 +148,21 @@
                         {{ form.periods_per_day }}
                         <p class="text-[11px] text-slate-400 mt-1">Default: 5 occupied periods/day (lectures + practicals).</p>
                     </div>
+                    <div>
+                        <label for="{{ form.practical_days_per_week.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                            Practical Days / Week
+                        </label>
+                        {{ form.practical_days_per_week }}
+                        <p class="text-[11px] text-slate-400 mt-1">Default: 4 distinct days with practicals.</p>
+                    </div>
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 pt-2">
+                    <div><label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Mon</label>{{ form.monday_periods }}</div>
+                    <div><label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tue</label>{{ form.tuesday_periods }}</div>
+                    <div><label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Wed</label>{{ form.wednesday_periods }}</div>
+                    <div><label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Thu</label>{{ form.thursday_periods }}</div>
+                    <div><label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Fri</label>{{ form.friday_periods }}</div>
+                    <div><label class="block text-[10px] font-bold text-slate-500 uppercase mb-1">Sat</label>{{ form.saturday_periods }}</div>
                 </div>
             </div>
 
@@ -291,17 +306,31 @@
                     </p>
                 </div>
 
-                <div class="flex justify-start">
+                <div class="flex flex-wrap items-center gap-2 justify-start">
                     <button type="submit" name="action" value="parse_preview" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold border border-slate-300/80 transition inline-flex items-center gap-2">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
                         </svg>
                         <span>Parse & Review Understood Constraints</span>
                     </button>
+                    <button type="submit" name="action" value="reset_draft" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-semibold transition">
+                        Reset Requirements
+                    </button>
                 </div>
             </div>
             </div>
             </details>
+
+            {% if ai_summary_bullets %}
+                <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5">
+                    <div class="font-bold">AI understood your requirements:</div>
+                    <ul class="list-disc list-inside space-y-0.5">
+                        {% for b in ai_summary_bullets %}
+                            <li>{{ b }}</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
 
             <!-- SECTION 5: Interpreted Constraints Review -->
             {% if interpreted_constraints %}

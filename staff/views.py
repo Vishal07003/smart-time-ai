@@ -2939,6 +2939,91 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             allowed_days=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         )
 
+    def _extract_conversational_schedule_config(self, nl_text: str):
+        """Extracts validated structured schedule settings from English/Hindi/Hinglish prompts."""
+        import re
+
+        if not nl_text:
+            return {}, []
+        text = nl_text.lower()
+        cfg = {}
+        bullets = []
+
+        day_aliases = {
+            "monday": "MONDAY", "mon": "MONDAY", "somvar": "MONDAY",
+            "tuesday": "TUESDAY", "tue": "TUESDAY", "mangalvar": "TUESDAY",
+            "wednesday": "WEDNESDAY", "wed": "WEDNESDAY", "budhvar": "WEDNESDAY",
+            "thursday": "THURSDAY", "thu": "THURSDAY", "guruvar": "THURSDAY",
+            "friday": "FRIDAY", "fri": "FRIDAY", "shukravar": "FRIDAY",
+            "saturday": "SATURDAY", "sat": "SATURDAY", "shanivar": "SATURDAY",
+        }
+        all_days = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"]
+
+        # 1. Individual day limits + remaining/baaki din
+        indiv_limits = {}
+        for alias, canon in day_aliases.items():
+            m_d = re.search(rf"\b{alias}\b\s*(?:ko\s*|to\s*)?(\d{{1,2}})\b", text)
+            if m_d:
+                indiv_limits[canon] = max(1, min(12, int(m_d.group(1))))
+        m_rem = re.search(r"(?:remaining\s*days?|baaki\s*din)\s*(\d{1,2})", text)
+        if indiv_limits and m_rem:
+            rem_val = max(1, min(12, int(m_rem.group(1))))
+            for d in all_days:
+                if d not in indiv_limits:
+                    indiv_limits[d] = rem_val
+            cfg["daily_period_limits"] = indiv_limits
+            bullets.append("[HARD] Daily period limits: " + ", ".join(f"{d[:3]}={indiv_limits[d]}" for d in all_days) + ".")
+        elif indiv_limits:
+            cfg["daily_period_limits_delta"] = indiv_limits
+            bullets.append("[HARD] Updated daily limits: " + ", ".join(f"{k[:3]}={v}" for k, v in indiv_limits.items()) + ".")
+        else:
+            m_mf_sat = re.search(
+                r"(\d{1,2})\s*(?:lectures?|periods?|classes?|din)?\s*(?:on\s*)?(?:mon(?:day)?\s*(?:to|-|–)\s*fri(?:day)?).*?(\d{1,2})\s*(?:on\s*)?(?:sat(?:urday)?)",
+                text,
+            )
+            if m_mf_sat:
+                mf_val = max(1, min(12, int(m_mf_sat.group(1))))
+                sat_val = max(1, min(12, int(m_mf_sat.group(2))))
+                cfg["daily_period_limits"] = {
+                    "MONDAY": mf_val, "TUESDAY": mf_val, "WEDNESDAY": mf_val,
+                    "THURSDAY": mf_val, "FRIDAY": mf_val, "SATURDAY": sat_val,
+                }
+                bullets.append(f"[HARD] Monday–Friday: {mf_val} periods/day, Saturday: {sat_val} periods.")
+            else:
+                m_all = re.search(r"(\d{1,2})\s*(?:lectures?|periods?|classes?)\s*(?:per\s*day|daily|roz|har\s*din)", text)
+                if not m_all:
+                    m_all = re.search(r"(?:daily|roz|har\s*din)\s*(\d{1,2})\s*(?:lectures?|periods?|classes?)", text)
+                if m_all:
+                    val = max(1, min(12, int(m_all.group(1))))
+                    cfg["daily_period_limits"] = {d: val for d in all_days}
+                    bullets.append(f"[HARD] Daily capacity: {val} periods/day.")
+
+        # 2. Exact practical days
+        m_prac = re.search(r"(?:practicals?|labs?).{0,25}?(\d)\s*(?:different\s*)?(?:days?|din)", text)
+        if not m_prac:
+            m_prac = re.search(r"(\d)\s*(?:different\s*)?(?:days?|din).{0,20}?(?:practicals?|labs?)", text)
+        if m_prac:
+            p_days = max(0, min(6, int(m_prac.group(1))))
+            cfg["exact_practical_days"] = p_days
+            bullets.append(f"[HARD] Practical sessions: exactly {p_days} distinct day(s).")
+
+        # 3. Excluded practical days (e.g. "no practicals on saturday", "saturday no practicals")
+        excl_prac = []
+        for alias, canon in day_aliases.items():
+            if re.search(rf"(?:no\s*practicals?\s*(?:on\s*)?\b{alias}\b|\b{alias}\b\s*no\s*practicals?)", text):
+                if canon not in excl_prac:
+                    excl_prac.append(canon)
+        if excl_prac:
+            cfg["excluded_practical_days"] = excl_prac
+            bullets.append(f"[HARD] No practicals on: {', '.join(excl_prac)}.")
+
+        # 4. Same-subject repetition allowed
+        if any(kw in text for kw in ("twice on the same day", "repeat", "same day", "ek hi din me")):
+            cfg["allow_same_subject_repetition"] = True
+            bullets.append("[PREF] Same-subject repetition on the same day: allowed.")
+
+        return cfg, bullets
+
     def _parse_nl_requirements(self, text, semester, parsing_context):
         """
         Parses multi-clause or multi-line natural language text into validated StructuredConstraints.
@@ -2977,8 +3062,13 @@ class TimetableGenerateView(StaffRequiredMixin, View):
         return interpreted, parse_errors
 
     def post(self, request, *args, **kwargs):
-        form = TimetableGenerateForm(data=request.POST)
         action = request.POST.get("action", "generate")
+        if action == "reset_draft":
+            request.session.pop("timetable_ai_draft", None)
+            messages.info(request, "Conversational requirements reset.")
+            return render(request, self.template_name, {"form": TimetableGenerateForm()})
+
+        form = TimetableGenerateForm(data=request.POST)
 
         if form.is_valid():
             semester = form.cleaned_data["semester"]
@@ -3004,7 +3094,68 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 end_time = f"{end_time}:00"
 
             parsing_context = self._build_parsing_context(semester)
+            ai_cfg, ai_summary_bullets = self._extract_conversational_schedule_config(nl_text)
             interpreted_constraints, parse_errors = self._parse_nl_requirements(nl_text, semester, parsing_context)
+
+            # Session-based multi-turn draft (Phase C7.3)
+            from django.utils import timezone
+            ctx_key = (str(semester.id), academic_year, str(division.id) if division else "")
+            draft = request.session.get("timetable_ai_draft")
+            if not isinstance(draft, dict) or (
+                draft.get("semester_id"),
+                draft.get("academic_year"),
+                draft.get("division_id"),
+            ) != ctx_key:
+                draft = {
+                    "semester_id": ctx_key[0],
+                    "academic_year": ctx_key[1],
+                    "division_id": ctx_key[2],
+                    "prompt_history": [],
+                    "structured_cfg": {},
+                    "summary_bullets": [],
+                    "confirmed": False,
+                }
+            if nl_text:
+                draft["prompt_history"] = (draft.get("prompt_history") or []) + [nl_text]
+                merged_cfg = dict(draft.get("structured_cfg") or {})
+                if "daily_period_limits" in ai_cfg:
+                    merged_cfg["daily_period_limits"] = ai_cfg["daily_period_limits"]
+                if "daily_period_limits_delta" in ai_cfg:
+                    base_limits = dict(merged_cfg.get("daily_period_limits") or {})
+                    base_limits.update(ai_cfg["daily_period_limits_delta"])
+                    merged_cfg["daily_period_limits"] = base_limits
+                if "exact_practical_days" in ai_cfg:
+                    merged_cfg["exact_practical_days"] = ai_cfg["exact_practical_days"]
+                if "excluded_practical_days" in ai_cfg:
+                    existing_excl = list(merged_cfg.get("excluded_practical_days") or [])
+                    for d in ai_cfg["excluded_practical_days"]:
+                        if d not in existing_excl:
+                            existing_excl.append(d)
+                    merged_cfg["excluded_practical_days"] = existing_excl
+                if ai_cfg.get("allow_same_subject_repetition"):
+                    merged_cfg["allow_same_subject_repetition"] = True
+                draft["structured_cfg"] = merged_cfg
+                draft["summary_bullets"] = ai_summary_bullets or draft.get("summary_bullets") or []
+                draft["confirmed"] = False
+            ai_cfg = dict(draft.get("structured_cfg") or {})
+            ai_summary_bullets = list(draft.get("summary_bullets") or [])
+
+            # Contradiction check: exact_practical_days vs excluded_practical_days
+            if "exact_practical_days" in ai_cfg:
+                excl_set = {d.upper() for d in (ai_cfg.get("excluded_practical_days") or [])}
+                avail_prac_days = [d for d in working_days if d.upper() not in excl_set]
+                if ai_cfg["exact_practical_days"] > len(avail_prac_days):
+                    parse_errors.append(
+                        f"Contradiction: Requested {ai_cfg['exact_practical_days']} practical days, "
+                        f"but only {len(avail_prac_days)} working day(s) remain after exclusions."
+                    )
+
+            draft["parse_errors"] = list(parse_errors)
+            draft["pending_clarification"] = bool(parse_errors)
+            draft["draft_updated_at"] = timezone.now().isoformat()
+            if action == "generate" and not parse_errors:
+                draft["confirmed"] = True
+            request.session["timetable_ai_draft"] = draft
 
             # Build structured constraints from form toggles
             all_constraints = list(interpreted_constraints)
@@ -3068,6 +3219,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         "generation_failed": action == "generate" and bool(parse_errors),
                         "errors": parse_errors if action == "generate" else [],
                         "interpreted_constraints": all_constraints,
+                        "ai_summary_bullets": ai_summary_bullets,
                         "parse_errors": parse_errors,
                     },
                 )
@@ -3078,10 +3230,23 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 enabled=True,
                 teacher_consecutive_weight=20 if avoid_consecutive else 0,
                 division_gap_weight=25 if avoid_gaps else 0,
-                subject_distribution_weight=15 if subject_dist else 0,
+                subject_distribution_weight=0 if ai_cfg.get("allow_same_subject_repetition") else (15 if subject_dist else 0),
             )
 
             periods_per_day = form.cleaned_data.get("periods_per_day") or 5
+            daily_period_limits = ai_cfg.get("daily_period_limits") or {
+                "MONDAY": form.cleaned_data.get("monday_periods") or periods_per_day,
+                "TUESDAY": form.cleaned_data.get("tuesday_periods") or periods_per_day,
+                "WEDNESDAY": form.cleaned_data.get("wednesday_periods") or periods_per_day,
+                "THURSDAY": form.cleaned_data.get("thursday_periods") or periods_per_day,
+                "FRIDAY": form.cleaned_data.get("friday_periods") or periods_per_day,
+                "SATURDAY": form.cleaned_data.get("saturday_periods") or min(periods_per_day, 5),
+            }
+            exact_prac_days = (
+                ai_cfg["exact_practical_days"]
+                if "exact_practical_days" in ai_cfg
+                else (form.cleaned_data.get("practical_days_per_week") if "practical_days_per_week" in request.POST else None)
+            )
             solver_config = SolverConfig(
                 days=list(working_days),
                 daily_start_time=start_time,
@@ -3089,6 +3254,9 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 slot_duration_minutes=slot_duration,
                 optimization=opt_config,
                 max_periods_per_day=periods_per_day,
+                daily_period_limits=daily_period_limits,
+                exact_practical_days=exact_prac_days,
+                excluded_practical_days=ai_cfg.get("excluded_practical_days"),
             )
 
             try:
@@ -3173,6 +3341,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         "conflicts": conflicts,
                         "diagnostics": diagnostics,
                         "interpreted_constraints": all_constraints,
+                        "ai_summary_bullets": ai_summary_bullets,
                         "parse_errors": parse_errors,
                     },
                 )
