@@ -210,42 +210,28 @@ class TimetableGenerationService:
                 # Expand Practicals (1 requirement per weekly practical per batch, or per division if no batches)
                 if weekly_practicals > 0:
                     slot_dur = max(1, self.config.slot_duration_minutes)
-                    if subj.duration_minutes:
+                    prac_dur_mins = getattr(subj, "practical_duration_minutes", None) or subj.duration_minutes
+                    if prac_dur_mins:
                         prac_duration_slots = max(
                             1,
-                            math.ceil(subj.duration_minutes / slot_dur),
+                            math.ceil(prac_dur_mins / slot_dur),
                         )
                     elif prog_cfg and getattr(prog_cfg, "default_practical_periods", None):
                         prac_duration_slots = max(1, int(prog_cfg.default_practical_periods))
                     else:
                         prac_duration_slots = 1
-                    if batches:
-                        for batch in batches:
-                            for j in range(1, weekly_practicals + 1):
-                                sessions_to_schedule.append(
-                                    {
-                                        "id": f"prac_{batch.id}_{subj.id}_{j}",
-                                        "subject_id": str(subj.id),
-                                        "division_id": str(div.id),
-                                        "batch_id": str(batch.id),
-                                        "session_type": "PRACTICAL",
-                                        "duration_slots": prac_duration_slots,
-                                        "allowed_teacher_ids": allowed_tids,
-                                    }
-                                )
-                    else:
-                        for j in range(1, weekly_practicals + 1):
-                            sessions_to_schedule.append(
-                                {
-                                    "id": f"prac_{div.id}_{subj.id}_{j}",
-                                    "subject_id": str(subj.id),
-                                    "division_id": str(div.id),
-                                    "batch_id": None,
-                                    "session_type": "PRACTICAL",
-                                    "duration_slots": prac_duration_slots,
-                                    "allowed_teacher_ids": allowed_tids,
-                                }
-                            )
+                    for j in range(1, weekly_practicals + 1):
+                        sessions_to_schedule.append(
+                            {
+                                "id": f"prac_{div.id}_{subj.id}_{j}",
+                                "subject_id": str(subj.id),
+                                "division_id": str(div.id),
+                                "batch_id": None,
+                                "session_type": "PRACTICAL",
+                                "duration_slots": prac_duration_slots,
+                                "allowed_teacher_ids": allowed_tids,
+                            }
+                        )
 
         if errors:
             return {
@@ -294,7 +280,11 @@ class TimetableGenerationService:
             }
 
         # 9. Atomic Database Persistence (Timetable + TimetableSlots + Conflict Detection)
-        return self._persist_draft_timetable(semester=semester, solver_result=solver_result)
+        persisted = self._persist_draft_timetable(semester=semester, solver_result=solver_result)
+        if "quality_score" in solver_result:
+            persisted["quality_score"] = solver_result["quality_score"]
+            persisted["quality_breakdown"] = solver_result.get("quality_breakdown", {})
+        return persisted
 
     def _build_infeasibility_diagnostics(
         self,
@@ -331,6 +321,8 @@ class TimetableGenerationService:
             t_week_cap = t.get("max_periods_per_week") if isinstance(t, dict) else getattr(t, "max_periods_per_week", None)
             t_leaves = t.get("leave_days") if isinstance(t, dict) else getattr(t, "leave_days", None)
             t_unavail = t.get("unavailable_slots") if isinstance(t, dict) else getattr(t, "unavailable_slots", None)
+            t_has_avail = t.get("has_recurring_unavailability", bool(t_unavail)) if isinstance(t, dict) else bool(t_unavail)
+            t_has_pub = t.get("has_published_conflicts", False) if isinstance(t, dict) else False
             if t_week_cap is not None:
                 eligible_periods = sum(
                     s.duration_slots for s in sessions if t_id in (getattr(s, "eligible_teacher_ids", None) or getattr(s, "eligible_teachers", None) or [])
@@ -347,13 +339,22 @@ class TimetableGenerationService:
                         "suggestion": "Increase weekly workload cap or assign another eligible teacher.",
                         "confidence": "HIGH",
                     })
-            if t_leaves or t_unavail:
+            if t_has_avail:
                 diagnostics.append({
-                    "code": "TEACHER_AVAILABILITY_OR_LEAVE",
+                    "code": "TEACHER_AVAILABILITY",
                     "severity": "WARNING",
-                    "message": f"Teacher '{t_name}' has availability or approved leave restrictions.",
+                    "message": f"Teacher '{t_name}' has recurring weekly availability restrictions.",
                     "related_resource": f"Teacher:{t_id}",
-                    "suggestion": "Review teacher availability and approved leave dates.",
+                    "suggestion": "Review teacher recurring weekly availability settings.",
+                    "confidence": "MEDIUM",
+                })
+            if t_has_pub:
+                diagnostics.append({
+                    "code": "TEACHER_PUBLISHED_CONFLICT",
+                    "severity": "WARNING",
+                    "message": f"Teacher '{t_name}' has existing PUBLISHED timetable commitments.",
+                    "related_resource": f"Teacher:{t_id}",
+                    "suggestion": "Avoid overlapping slots with this teacher's published timetable.",
                     "confidence": "MEDIUM",
                 })
 
@@ -391,20 +392,13 @@ class TimetableGenerationService:
             )
             if target_sem_id:
                 ext_pub_qs = ext_pub_qs.exclude(timetable__semester_id=target_sem_id)
-            for ps in ext_pub_qs:
-                availabilities.append(
-                    SimpleNamespace(day=ps.day, start_time=ps.start_time, end_time=ps.end_time)
-                )
-            leaves = list(
-                TeacherLeave.objects.filter(teacher=t_profile, status=TeacherLeave.Status.APPROVED)
-            )
-            leave_days_set = extract_leave_days(
-                leaves,
-                effective_start_date=self.effective_start_date or self.config.effective_start_date,
-                effective_end_date=self.effective_end_date or self.config.effective_end_date,
-                academic_year=self.academic_year,
-            )
-
+            pub_slots = list(ext_pub_qs)
+            all_unavail = availabilities + [
+                SimpleNamespace(day=ps.day, start_time=ps.start_time, end_time=ps.end_time)
+                for ps in pub_slots
+            ]
+            # Regular timetable is a recurring weekly schedule; date-specific TeacherLeave
+            # is handled separately via substitution and must not block recurring weekly generation.
             teachers_data.append(
                 {
                     "id": t_id,
@@ -413,15 +407,17 @@ class TimetableGenerationService:
                     "max_periods_per_week": t_profile.max_periods_per_week,
                     "employee_code": t_profile.employee_code,
                     "qualified_subject_ids": teacher_qualified_subjects.get(t_id, []),
+                    "has_recurring_unavailability": bool(availabilities),
+                    "has_published_conflicts": bool(pub_slots),
                     "unavailable_slots": [
                         {
                             "day": a.day,
                             "start_time": str(a.start_time),
                             "end_time": str(a.end_time),
                         }
-                        for a in availabilities
+                        for a in all_unavail
                     ],
-                    "leave_days": list(leave_days_set),
+                    "leave_days": [],
                 }
             )
 
