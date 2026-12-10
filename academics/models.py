@@ -355,6 +355,12 @@ class Subject(models.Model):
         validators=[MinValueValidator(1)],
         help_text="Standard duration of a single session in minutes (e.g., 60)",
     )
+    practical_duration_minutes = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1)],
+        help_text="Optional duration of a practical session in minutes (e.g., 120). Falls back to duration_minutes or program default if unset.",
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
