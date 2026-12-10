@@ -405,6 +405,22 @@
     </div>
 
     {% if generated_timetable %}
+        {% if quality_score is not None %}
+            <div class="p-4 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-slate-800 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-bold text-indigo-900">Timetable Quality Score: {{ quality_score }}/100</span>
+                    <span class="text-[11px] text-indigo-700">Informational soft-constraint score</span>
+                </div>
+                {% if quality_breakdown %}
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                        <div class="bg-white/80 rounded-lg px-2.5 py-1.5 border border-indigo-100">Subject Distribution: <strong>{{ quality_breakdown.subject_distribution }}/30</strong></div>
+                        <div class="bg-white/80 rounded-lg px-2.5 py-1.5 border border-indigo-100">Division Gaps: <strong>{{ quality_breakdown.division_gaps }}/25</strong></div>
+                        <div class="bg-white/80 rounded-lg px-2.5 py-1.5 border border-indigo-100">Teacher Balance: <strong>{{ quality_breakdown.teacher_balance }}/25</strong></div>
+                        <div class="bg-white/80 rounded-lg px-2.5 py-1.5 border border-indigo-100">Practical Preferences: <strong>{{ quality_breakdown.practical_preferences }}/20</strong></div>
+                    </div>
+                {% endif %}
+            </div>
+        {% endif %}
     <div id="generatedPreviewSection" class="rounded-2xl bg-white border border-slate-200/70 p-6 shadow-xs space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
             <div>
