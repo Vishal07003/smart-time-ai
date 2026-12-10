@@ -165,6 +165,7 @@
                         {% endfor %}
                     </tr>
                 </thead>
+<style>.slot-list:has(.continuation-slot) .quick-add-empty-btn { display: none; }</style>
                 <tbody class="divide-y divide-slate-200">
                     {% for start_str, end_str, label in time_bands %}
                         <tr class="hover:bg-slate-50/30 transition">
@@ -183,7 +184,20 @@
                                         </button>
                                         {# Access grid via dict lookup filter or iteration #}
                                         {% for s in slots %}
-                                            {% if s.day == day_code and s.start_time|time:"H:i:s" == start_str %}
+                                            {% if s.day == day_code and s.start_time|time:"H:i:s" < start_str and s.end_time|time:"H:i:s" > start_str %}
+                                                <div class="continuation-slot p-2.5 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/40 text-emerald-900">
+                                                    <div class="flex items-center justify-between gap-1 mb-1">
+                                                        <span class="font-bold text-xs">{{ s.subject.code }}</span>
+                                                        <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-200/70 text-emerald-800">CONT</span>
+                                                    </div>
+                                                    <p class="text-[11px] font-medium text-slate-700 line-clamp-1 mb-0.5">{{ s.subject.name }} (Continuation)</p>
+                                                    <p class="text-[10px] text-slate-500">
+                                                        {% if s.teacher %}{{ s.teacher.user.get_full_name|default:s.teacher.user.username }}{% else %}Unassigned{% endif %}
+                                                        {% if s.laboratory %} • Lab {{ s.laboratory.lab_number }}{% endif %}
+                                                        • Div {{ s.division.name }}
+                                                    </p>
+                                                </div>
+                                            {% elif s.day == day_code and s.start_time|time:"H:i:s" == start_str %}
                                                 <div draggable="true" data-slot-id="{{ s.id }}" data-move-url="{% url 'staff:timetable_slot_move' timetable_id=timetable.id slot_id=s.id %}" class="draggable-slot cursor-grab active:cursor-grabbing p-2.5 rounded-xl border transition shadow-2xs group relative {% if s.session_type == 'PRACTICAL' %}bg-emerald-50/70 border-emerald-200 hover:border-emerald-300{% elif s.session_type == 'TUTORIAL' %}bg-purple-50/70 border-purple-200 hover:border-purple-300{% else %}bg-blue-50/70 border-blue-200 hover:border-blue-300{% endif %}">
                                                     <!-- Subject Code & Session Type -->
                                                     <div class="flex items-center justify-between gap-1 mb-1">
