@@ -2670,29 +2670,36 @@ class TimetableDetailView(StaffRequiredMixin, View):
 
         slots = list(slots_qs)
 
-        # Collect unique time bands across all slots, or provide default standard time bands
-        default_bands = [
-            ("09:00:00", "10:00:00", "09:00 - 10:00"),
-            ("10:00:00", "11:00:00", "10:00 - 11:00"),
-            ("11:00:00", "12:00:00", "11:00 - 12:00"),
-            ("12:00:00", "13:00:00", "12:00 - 13:00"),
-            ("13:00:00", "14:00:00", "13:00 - 14:00"),
-            ("14:00:00", "15:00:00", "14:00 - 15:00"),
-            ("15:00:00", "16:00:00", "15:00 - 16:00"),
-            ("16:00:00", "17:00:00", "16:00 - 17:00"),
-        ]
+        # Build time_bands from ProgramScheduleConfig, or fall back to 09:00-17:00 (excluding 13:00-14:00 lunch)
+        from datetime import datetime, timedelta, time as dt_time
+        from academics.models import ProgramScheduleConfig
 
-        slot_times = set()
-        for s in slots:
-            slot_times.add((s.start_time.strftime("%H:%M:%S"), s.end_time.strftime("%H:%M:%S")))
-
-        if slot_times:
-            sorted_times = sorted(list(slot_times), key=lambda x: x[0])
-            time_bands = [
-                (t[0], t[1], f"{t[0][:5]} - {t[1][:5]}") for t in sorted_times
-            ]
+        sched_cfg = ProgramScheduleConfig.objects.filter(program=timetable.semester.program).first()
+        if sched_cfg:
+            d_start = sched_cfg.daily_start_time
+            d_end = sched_cfg.daily_end_time
+            p_mins = int(sched_cfg.period_duration_minutes or 60)
+            l_start = sched_cfg.lunch_start
+            l_end = sched_cfg.lunch_end
         else:
-            time_bands = default_bands
+            d_start = dt_time(9, 0)
+            d_end = dt_time(17, 0)
+            p_mins = 60
+            l_start = dt_time(13, 0)
+            l_end = dt_time(14, 0)
+
+        time_bands = []
+        cur_dt = datetime.combine(datetime.today().date(), d_start)
+        end_dt = datetime.combine(datetime.today().date(), d_end)
+        while cur_dt + timedelta(minutes=p_mins) <= end_dt:
+            nxt_dt = cur_dt + timedelta(minutes=p_mins)
+            c_t, n_t = cur_dt.time(), nxt_dt.time()
+            in_lunch = bool(l_start and l_end and not (n_t <= l_start or c_t >= l_end))
+            if not in_lunch:
+                s_str = c_t.strftime("%H:%M:%S")
+                e_str = n_t.strftime("%H:%M:%S")
+                time_bands.append((s_str, e_str, f"{s_str[:5]} - {e_str[:5]}"))
+            cur_dt = nxt_dt
 
         days = [
             ("MONDAY", "Monday"),
@@ -2939,7 +2946,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             allowed_days=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         )
 
-    def _extract_conversational_schedule_config(self, nl_text: str):
+    def _extract_conversational_schedule_config(self, nl_text: str, working_days=None):
         """Extracts validated structured schedule settings from English/Hindi/Hinglish prompts."""
         import re
 
@@ -3007,20 +3014,87 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             cfg["exact_practical_days"] = p_days
             bullets.append(f"[HARD] Practical sessions: exactly {p_days} distinct day(s).")
 
-        # 3. Excluded practical days (e.g. "no practicals on saturday", "saturday no practicals")
+        # 3. Excluded practical days (English + Hinglish + inclusive "practicals only <d1> to/se <d2>")
         excl_prac = []
         for alias, canon in day_aliases.items():
-            if re.search(rf"(?:no\s*practicals?\s*(?:on\s*)?\b{alias}\b|\b{alias}\b\s*no\s*practicals?)", text):
+            if re.search(
+                rf"(?:(?:no|avoid)\s*practicals?\s*(?:on\s*)?\b{alias}\b|\b{alias}\b\s*(?:no\s*practicals?|ko\s*practicals?\s*(?:mat\s*rakhna|mat\s*rakho|nahi\s*chahiye)))",
+                text,
+            ):
                 if canon not in excl_prac:
                     excl_prac.append(canon)
+
+        alias_pat = "|".join(day_aliases.keys())
+        m_range = re.search(
+            rf"practicals?\s*(?:sessions?\s*)?(?:only|sirf)\s*(?:from\s*)?\b({alias_pat})\b\s*(?:to|through|se|-|–)\s*\b({alias_pat})\b(?:\s*tak)?",
+            text,
+        )
+        if m_range:
+            d1 = day_aliases[m_range.group(1)]
+            d2 = day_aliases[m_range.group(2)]
+            if d1 in all_days and d2 in all_days:
+                i1, i2 = all_days.index(d1), all_days.index(d2)
+                if i1 <= i2:
+                    allowed_range = set(all_days[i1 : i2 + 1])
+                    active_days = [d.upper() for d in (working_days or all_days)]
+                    for d in active_days:
+                        if d not in allowed_range and d not in excl_prac:
+                            excl_prac.append(d)
+
         if excl_prac:
             cfg["excluded_practical_days"] = excl_prac
             bullets.append(f"[HARD] No practicals on: {', '.join(excl_prac)}.")
+
+        # 3b. Preferred practical days (soft preference)
+        pref_prac = []
+        m_pref_range = re.search(
+            rf"(?:prefer(?:ably)?\s*practicals?(?:\s*sessions?)?|practicals?(?:\s*sessions?)?\s*(?:preferably)?)\s*(?:from\s*)?\b({alias_pat})\b\s*(?:to|through|se|-|–)\s*\b({alias_pat})\b(?:\s*prefer\s*karo)?",
+            text,
+        )
+        if m_pref_range:
+            d1 = day_aliases[m_pref_range.group(1)]
+            d2 = day_aliases[m_pref_range.group(2)]
+            if d1 in all_days and d2 in all_days and all_days.index(d1) <= all_days.index(d2):
+                pref_prac = all_days[all_days.index(d1) : all_days.index(d2) + 1]
+        elif re.search(r"(?:prefer(?:ably)?\s*practicals?|practicals?\s*preferably)", text):
+            for alias, canon in day_aliases.items():
+                if re.search(rf"\b{alias}\b", text) and canon not in pref_prac:
+                    pref_prac.append(canon)
+        if pref_prac:
+            cfg["preferred_practical_days"] = pref_prac
+            bullets.append(f"[PREF] Prefer practicals on: {', '.join(pref_prac)}.")
 
         # 4. Same-subject repetition allowed
         if any(kw in text for kw in ("twice on the same day", "repeat", "same day", "ek hi din me")):
             cfg["allow_same_subject_repetition"] = True
             bullets.append("[PREF] Same-subject repetition on the same day: allowed.")
+
+        # 5. Session-wide practical time window (e.g. "All practicals are at 1st periods in morning 9am to 10:30am then 4 lectures.")
+        m_prac_win = re.search(
+            r"(?:all\s*)?practicals?.*?\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|-|–)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?",
+            text,
+        )
+        if m_prac_win:
+            def _to_24h(h_s, m_s, ap):
+                h = int(h_s)
+                m = int(m_s or 0)
+                if ap == "pm" and h < 12:
+                    h += 12
+                elif ap == "am" and h == 12:
+                    h = 0
+                return f"{h:02d}:{m:02d}:00"
+            s_24 = _to_24h(m_prac_win.group(1), m_prac_win.group(2), m_prac_win.group(3))
+            e_24 = _to_24h(m_prac_win.group(4), m_prac_win.group(5), m_prac_win.group(6))
+            cfg["practical_time_window"] = {"start_time": s_24, "end_time": e_24}
+            m_then = re.search(r"then\s+(\d+)\s+lectures?", text)
+            if m_then:
+                lec_cnt = max(1, min(12, int(m_then.group(1))))
+                cfg["practical_first_lectures_after"] = lec_cnt
+                bullets.append(
+                    f"[HARD] Practicals at {s_24[:5]}–{e_24[:5]} (first period), followed by {lec_cnt} lecture(s) on practical days."
+                )
+            else:
+                bullets.append(f"[PREF] Practical sessions preferred at {s_24[:5]}–{e_24[:5]}.")
 
         return cfg, bullets
 
@@ -3094,8 +3168,22 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 end_time = f"{end_time}:00"
 
             parsing_context = self._build_parsing_context(semester)
-            ai_cfg, ai_summary_bullets = self._extract_conversational_schedule_config(nl_text)
-            interpreted_constraints, parse_errors = self._parse_nl_requirements(nl_text, semester, parsing_context)
+            ai_cfg, ai_summary_bullets = self._extract_conversational_schedule_config(nl_text, working_days=working_days)
+            nl_for_parser = "" if ai_cfg.get("practical_time_window") else nl_text
+            interpreted_constraints, parse_errors = self._parse_nl_requirements(nl_for_parser, semester, parsing_context)
+            if ai_cfg.get("practical_time_window"):
+                pw = ai_cfg["practical_time_window"]
+                interpreted_constraints.append({
+                    "constraint_type": "SESSION_TIME_PREFERENCE",
+                    "session_type": "PRACTICAL",
+                    "time_range": "MORNING" if pw["start_time"] < "12:00:00" else "AFTERNOON",
+                    "start_time": pw["start_time"],
+                    "end_time": pw["end_time"],
+                    "mode": "PREFER",
+                    "raw_instruction": nl_text,
+                })
+            if ai_cfg.get("clarification_needed"):
+                parse_errors.append(ai_cfg["clarification_needed"])
 
             # Session-based multi-turn draft (Phase C7.3)
             from django.utils import timezone
@@ -3115,7 +3203,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                     "summary_bullets": [],
                     "confirmed": False,
                 }
-            if nl_text:
+            if nl_text and nl_text != draft.get("previewed_nl_text"):
                 draft["prompt_history"] = (draft.get("prompt_history") or []) + [nl_text]
                 merged_cfg = dict(draft.get("structured_cfg") or {})
                 if "daily_period_limits" in ai_cfg:
@@ -3132,6 +3220,12 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         if d not in existing_excl:
                             existing_excl.append(d)
                     merged_cfg["excluded_practical_days"] = existing_excl
+                if "preferred_practical_days" in ai_cfg:
+                    merged_cfg["preferred_practical_days"] = ai_cfg["preferred_practical_days"]
+                if "practical_time_window" in ai_cfg:
+                    merged_cfg["practical_time_window"] = ai_cfg["practical_time_window"]
+                if "practical_first_lectures_after" in ai_cfg:
+                    merged_cfg["practical_first_lectures_after"] = ai_cfg["practical_first_lectures_after"]
                 if ai_cfg.get("allow_same_subject_repetition"):
                     merged_cfg["allow_same_subject_repetition"] = True
                 draft["structured_cfg"] = merged_cfg
@@ -3153,6 +3247,20 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             draft["parse_errors"] = list(parse_errors)
             draft["pending_clarification"] = bool(parse_errors)
             draft["draft_updated_at"] = timezone.now().isoformat()
+
+            if action == "parse_preview" and not parse_errors:
+                draft["previewed"] = True
+                draft["previewed_nl_text"] = nl_text
+                draft["confirmed"] = False
+            elif nl_text and nl_text != draft.get("previewed_nl_text"):
+                # Only genuinely new/changed NL input invalidates prior preview/confirmation
+                draft["previewed"] = False
+                draft["confirmed"] = False
+
+            needs_confirmation = bool(nl_text or draft.get("prompt_history"))
+            if action == "generate" and needs_confirmation and not draft.get("previewed"):
+                parse_errors.append("Please click 'Parse & Review Understood Constraints' to review and confirm your requirements before generating.")
+
             if action == "generate" and not parse_errors:
                 draft["confirmed"] = True
             request.session["timetable_ai_draft"] = draft
@@ -3257,6 +3365,9 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 daily_period_limits=daily_period_limits,
                 exact_practical_days=exact_prac_days,
                 excluded_practical_days=ai_cfg.get("excluded_practical_days"),
+                preferred_practical_days=ai_cfg.get("preferred_practical_days"),
+                practical_time_window=ai_cfg.get("practical_time_window"),
+                practical_first_lectures_after=ai_cfg.get("practical_first_lectures_after"),
             )
 
             try:
@@ -3315,6 +3426,8 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                     {
                         "form": form,
                         "generated_timetable": generated_tt,
+                        "quality_score": result.get("quality_score"),
+                        "quality_breakdown": result.get("quality_breakdown"),
                         "generated_slots": generated_slots,
                         "slots_by_day": slots_by_day,
                         "preview_days": preview_days,
