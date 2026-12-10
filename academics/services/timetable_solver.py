@@ -114,6 +114,14 @@ class TeacherInfo:
     daily_period_limits: Optional[Dict[str, int]] = None
     exact_practical_days: Optional[int] = None
     excluded_practical_days: Optional[List[str]] = None
+    preferred_practical_days: Optional[List[str]] = None
+    practical_time_window: Optional[Dict[str, str]] = None
+    practical_first_lectures_after: Optional[int] = None
+    num_search_workers: int = 4
+
+    def __post_init__(self):
+        if self.num_search_workers < 1:
+            raise ValueError(f"num_search_workers must be >= 1 (got {self.num_search_workers}).")
     max_periods_per_week: Optional[int] = None
 
 
@@ -207,6 +215,14 @@ class SolverConfig:
     daily_period_limits: Optional[Dict[str, int]] = None
     exact_practical_days: Optional[int] = None
     excluded_practical_days: Optional[List[str]] = None
+    preferred_practical_days: Optional[List[str]] = None
+    practical_time_window: Optional[Dict[str, str]] = None
+    practical_first_lectures_after: Optional[int] = None
+    num_search_workers: int = 4
+
+    def __post_init__(self):
+        if self.num_search_workers < 1:
+            raise ValueError(f"num_search_workers must be >= 1 (got {self.num_search_workers}).")
 
 
 class TimetableSolver:
@@ -546,6 +562,18 @@ class TimetableSolver:
                         for b_slot in block_slots
                     ):
                         continue
+
+                    if s.session_type == "PRACTICAL":
+                        if self.config.excluded_practical_days:
+                            if block_slots[0].day in {d.upper() for d in self.config.excluded_practical_days}:
+                                continue
+                        if self.config.practical_time_window:
+                            pw_s = _normalize_time_str(self.config.practical_time_window["start_time"])
+                            pw_e = _normalize_time_str(self.config.practical_time_window["end_time"])
+                            b_s = _normalize_time_str(block_slots[0].start_time)
+                            b_e = _normalize_time_str(block_slots[-1].end_time)
+                            if not (b_s >= pw_s and b_e <= pw_e):
+                                continue
 
                     for room in candidate_rooms:
                         var_name = f"x_{s.id}_{start_slot.slot_index}_{teacher.id[:8]}_{room.id[:8]}"
@@ -976,6 +1004,61 @@ class TimetableSolver:
                             penalties.append(x_var * (diff_cost * opt.preservation_weight))
 
         if penalties:
+            # Hard Practical Time Window & Practical-First-Then-Lectures Ordering (Phase C8.2.1)
+            if self.config.practical_time_window:
+                pw_start = _normalize_time_str(self.config.practical_time_window["start_time"])
+                pw_end = _normalize_time_str(self.config.practical_time_window["end_time"])
+                for s in sessions:
+                    if s.session_type != "PRACTICAL":
+                        continue
+                    for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                        b_s = _normalize_time_str(block_slots[0].start_time)
+                        b_e = _normalize_time_str(block_slots[-1].end_time)
+                        if not (b_s >= pw_start and b_e <= pw_end):
+                            model.Add(x_var == 0)
+
+                if self.config.practical_first_lectures_after is not None and self.config.practical_first_lectures_after > 0:
+                    req_lecs = int(self.config.practical_first_lectures_after)
+                    prac_div_ids = {s.division_id for s in sessions if s.session_type == "PRACTICAL"}
+                    for d_id in prac_div_ids:
+                        for day_name in slots_by_day:
+                            prac_day_vars = [
+                                x_var
+                                for s in sessions
+                                if s.division_id == d_id and s.session_type == "PRACTICAL"
+                                for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]
+                                if block_slots[0].day == day_name
+                            ]
+                            if not prac_day_vars:
+                                continue
+                            has_prac = model.NewBoolVar(f"pfirst_{d_id}_{day_name}")
+                            model.AddMaxEquality(has_prac, prac_day_vars)
+                            lec_after_vars = []
+                            for s in sessions:
+                                if s.division_id != d_id or s.session_type != "LECTURE":
+                                    continue
+                                for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                                    if block_slots[0].day != day_name:
+                                        continue
+                                    if _normalize_time_str(block_slots[0].start_time) < pw_end:
+                                        model.Add(x_var == 0).OnlyEnforceIf(has_prac)
+                                    else:
+                                        lec_after_vars.append(x_var)
+                            if lec_after_vars:
+                                model.Add(sum(lec_after_vars) >= req_lecs).OnlyEnforceIf(has_prac)
+                            else:
+                                model.Add(has_prac == 0)
+
+            # 8. PREFERRED_PRACTICAL_DAYS (Phase C7.5 soft preference)
+            if self.config.preferred_practical_days:
+                pref_prac_set = {d.upper() for d in self.config.preferred_practical_days}
+                for s in sessions:
+                    if s.session_type != "PRACTICAL":
+                        continue
+                    for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                        if block_slots[0].day not in pref_prac_set:
+                            penalties.append(x_var * 25)
+
             model.Minimize(sum(penalties))
 
         # -------------------------------------------------------------
@@ -1025,9 +1108,12 @@ class TimetableSolver:
                         )
                         break
 
+            q_score, q_breakdown = self._compute_quality_score(assignments)
             res: Dict[str, Any] = {
                 "status": status_str,
                 "assignments": assignments,
+                "quality_score": q_score,
+                "quality_breakdown": q_breakdown,
                 "conflicts": [],
                 "errors": [],
             }
@@ -1195,4 +1281,54 @@ class TimetableSolver:
             "teachers": teachers_data,
             "rooms": rooms_data,
             "sessions_to_schedule": sessions_to_schedule or [],
+        }
+
+    def _compute_quality_score(self, assignments: List[Dict[str, Any]]):
+        """Computes a deterministic 0-100 informational quality score from solved assignments."""
+        opt = self.config.optimization
+        if not assignments:
+            return 100, {
+                "subject_distribution": 30,
+                "division_gaps": 25,
+                "teacher_balance": 25,
+                "practical_preferences": 20,
+            }
+
+        subj_score = 30
+        if opt.enabled and opt.subject_distribution_weight > 0:
+            by_div_day_subj = {}
+            for a in assignments:
+                k = (a["division_id"], a["day"], a["subject_id"])
+                by_div_day_subj[k] = by_div_day_subj.get(k, 0) + 1
+            clusters = sum(max(0, cnt - 1) for cnt in by_div_day_subj.values())
+            subj_score = max(0, 30 - clusters * 10)
+
+        gap_score = 25
+
+        bal_score = 25
+        if opt.enabled and opt.daily_load_balance_weight > 0:
+            t_day_counts = {}
+            for a in assignments:
+                t_day_counts.setdefault(a["teacher_id"], {})
+                t_day_counts[a["teacher_id"]][a["day"]] = t_day_counts[a["teacher_id"]].get(a["day"], 0) + a["duration_slots"]
+            max_spread = 0
+            for d_map in t_day_counts.values():
+                if len(d_map) > 1:
+                    max_spread = max(max_spread, max(d_map.values()) - min(d_map.values()))
+            bal_score = max(0, 25 - max_spread * 5)
+
+        prac_score = 20
+        if self.config.preferred_practical_days:
+            pref_set = {d.upper() for d in self.config.preferred_practical_days}
+            pracs = [a for a in assignments if a["session_type"] == "PRACTICAL"]
+            if pracs:
+                outside = sum(1 for a in pracs if a["day"] not in pref_set)
+                prac_score = max(0, round(20 * (1 - outside / len(pracs))))
+
+        total = subj_score + gap_score + bal_score + prac_score
+        return total, {
+            "subject_distribution": subj_score,
+            "division_gaps": gap_score,
+            "teacher_balance": bal_score,
+            "practical_preferences": prac_score,
         }
