@@ -89,6 +89,67 @@ class TwelveHourTimeField(forms.TimeField):
         super().__init__(*args, **kwargs)
 
 
+class AcademicYearChoiceField(forms.ChoiceField):
+    """Reusable dropdown for Academic Year (YYYY-YYYY) with historical compatibility."""
+
+    def __init__(self, *args, past_years=5, future_years=5, **kwargs):
+        cur_year = _dt.now().year
+        choices = [("", "Select Academic Year")]
+        for y in range(cur_year - past_years, cur_year + future_years + 1):
+            label = f"{y}-{y + 1}"
+            choices.append((label, label))
+        kwargs.setdefault("choices", choices)
+        kwargs.setdefault(
+            "widget",
+            forms.Select(
+                attrs={
+                    "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
+                }
+            ),
+        )
+        super().__init__(*args, **kwargs)
+
+    def valid_value(self, value):
+        if super().valid_value(value):
+            return True
+        if isinstance(value, str) and len(value) == 9 and value[4] == "-":
+            parts = value.split("-")
+            if parts[0].isdigit() and parts[1].isdigit() and int(parts[1]) == int(parts[0]) + 1:
+                return True
+        return False
+
+
+class CalendarYearChoiceField(forms.TypedChoiceField):
+    """Reusable dropdown for standalone calendar/admission/exam years returning int."""
+
+    def __init__(self, *args, past_years=10, future_years=5, **kwargs):
+        cur_year = _dt.now().year
+        choices = [("", "Select Year")]
+        for y in range(cur_year + future_years, cur_year - past_years - 1, -1):
+            choices.append((str(y), str(y)))
+        kwargs.setdefault("choices", choices)
+        kwargs.setdefault("coerce", int)
+        kwargs.setdefault("empty_value", None)
+        kwargs.setdefault(
+            "widget",
+            forms.Select(
+                attrs={
+                    "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
+                }
+            ),
+        )
+        super().__init__(*args, **kwargs)
+
+    def valid_value(self, value):
+        if super().valid_value(value):
+            return True
+        try:
+            y = int(value)
+            return 1900 <= y <= 2100
+        except (TypeError, ValueError):
+            return False
+
+
 class StaffLoginForm(forms.Form):
     """
     Login form for the Staff Web Portal.
@@ -1019,17 +1080,9 @@ class StudentCreateForm(forms.Form):
             }
         ),
     )
-    admission_year = forms.IntegerField(
+    admission_year = CalendarYearChoiceField(
         label="Admission Year",
         required=True,
-        widget=forms.NumberInput(
-            attrs={
-                "class": _INPUT_CLASS,
-                "placeholder": "e.g. 2024",
-                "min": "2000",
-                "max": "2099",
-            }
-        ),
     )
     max_periods_per_day = forms.IntegerField(
         label="Maximum Periods Per Day (Optional)",
@@ -1370,17 +1423,9 @@ class StudentEditForm(forms.Form):
             }
         ),
     )
-    admission_year = forms.IntegerField(
+    admission_year = CalendarYearChoiceField(
         label="Admission Year",
         required=True,
-        widget=forms.NumberInput(
-            attrs={
-                "class": _INPUT_CLASS,
-                "placeholder": "e.g. 2024",
-                "min": "2000",
-                "max": "2099",
-            }
-        ),
     )
     max_periods_per_day = forms.IntegerField(
         label="Maximum Periods Per Day (Optional)",
@@ -1768,11 +1813,9 @@ class SemesterForm(forms.ModelForm):
                 "placeholder": "e.g. 1, 2, 3...",
             }
         )
-        self.fields["academic_year"].widget = forms.TextInput(
-            attrs={
-                "class": input_classes,
-                "placeholder": "e.g. 2025-2026",
-            }
+        self.fields["academic_year"] = AcademicYearChoiceField(
+            label="Academic Year",
+            required=True,
         )
 
     def clean_academic_year(self):
@@ -2617,9 +2660,9 @@ class TeacherSubjectForm(forms.ModelForm):
         self.fields["division"].widget.attrs.update({"class": select_classes})
         self.fields["division"].empty_label = "All Divisions (General Eligibility)"
 
-        self.fields["academic_year"].required = False
-        self.fields["academic_year"].widget = forms.TextInput(
-            attrs={"class": input_classes, "placeholder": "e.g. 2026-2027 (optional)"}
+        self.fields["academic_year"] = AcademicYearChoiceField(
+            label="Academic Year",
+            required=False,
         )
 
         self.fields["priority"].widget = forms.NumberInput(
@@ -3482,8 +3525,9 @@ class TimetableForm(forms.ModelForm):
 
         self.fields["semester"].widget.attrs.update({"class": select_classes})
         self.fields["semester"].queryset = Semester.objects.select_related("program").all().order_by("program__name", "number")
-        self.fields["academic_year"].widget = forms.TextInput(
-            attrs={"class": input_classes, "placeholder": "e.g. 2025-2026"}
+        self.fields["academic_year"] = AcademicYearChoiceField(
+            label="Academic Year",
+            required=True,
         )
         self.fields["status"].widget.attrs.update({"class": select_classes})
         if not self.instance.pk:
@@ -3526,11 +3570,8 @@ class TimetableGenerateForm(forms.Form):
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}
         ),
     )
-    academic_year = forms.CharField(
-        max_length=9,
-        widget=forms.TextInput(
-            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400", "placeholder": "e.g. 2025-2026"}
-        ),
+    academic_year = AcademicYearChoiceField(
+        label="Academic Year",
     )
     periods_per_day = forms.IntegerField(
         required=False,
