@@ -2698,7 +2698,9 @@ class TimetableDetailView(StaffRequiredMixin, View):
             if not in_lunch:
                 s_str = c_t.strftime("%H:%M:%S")
                 e_str = n_t.strftime("%H:%M:%S")
-                time_bands.append((s_str, e_str, f"{s_str[:5]} - {e_str[:5]}"))
+                s_12 = c_t.strftime("%I:%M %p")
+                e_12 = n_t.strftime("%I:%M %p")
+                time_bands.append((s_str, e_str, f"{s_12} - {e_12}"))
             cur_dt = nxt_dt
 
         days = [
