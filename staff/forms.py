@@ -1,4 +1,5 @@
 from django import forms
+from datetime import datetime as _dt, time as _time
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
@@ -32,6 +33,47 @@ from accounts.validators import (
     validate_username_custom,
 )
 from .utils import generate_next_employee_code
+
+
+class TwelveHourTimeInput(forms.TimeInput):
+    """Reusable 12-hour AM/PM text input that formats internal 24h times as 'hh:mm AM/PM'."""
+
+    input_type = "text"
+
+    def __init__(self, attrs=None, format="%I:%M %p"):
+        merged_attrs = {"placeholder": "09:00 AM"}
+        if attrs:
+            merged_attrs.update(attrs)
+        merged_attrs["type"] = "text"
+        super().__init__(attrs=merged_attrs, format=format)
+
+    def format_value(self, value):
+        if isinstance(value, str):
+            val = value.strip()
+            for fmt in ("%H:%M:%S", "%H:%M", "%I:%M %p", "%I:%M%p"):
+                try:
+                    return _dt.strptime(val, fmt).strftime("%I:%M %p")
+                except ValueError:
+                    continue
+        if isinstance(value, _time):
+            return value.strftime("%I:%M %p")
+        return super().format_value(value)
+
+
+class TwelveHourTimeField(forms.TimeField):
+    """TimeField accepting 12-hour AM/PM (e.g. 09:00 AM, 12:00 PM) and 24-hour inputs."""
+
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault(
+            "input_formats",
+            ["%I:%M %p", "%I:%M%p", "%I %p", "%H:%M:%S", "%H:%M"],
+        )
+        kwargs.setdefault("error_messages", {})
+        kwargs["error_messages"].setdefault(
+            "invalid",
+            "Enter a valid time in 12-hour format (e.g., 09:00 AM or 04:00 PM).",
+        )
+        super().__init__(*args, **kwargs)
 
 
 class StaffLoginForm(forms.Form):
@@ -149,15 +191,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -165,13 +207,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -526,15 +568,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -542,13 +584,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -1129,15 +1171,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -1145,13 +1187,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -1477,15 +1519,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -1493,13 +1535,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -1780,15 +1822,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -1796,13 +1838,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -1960,15 +2002,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -1976,13 +2018,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -2141,15 +2183,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -2157,13 +2199,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -2430,15 +2472,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -2446,13 +2488,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -2630,15 +2672,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -2646,13 +2688,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -2745,10 +2787,10 @@ class TeacherAvailabilityForm(forms.ModelForm):
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
 
         self.fields["day"].widget.attrs.update({"class": select_classes})
-        self.fields["start_time"].widget = forms.TimeInput(
+        self.fields["start_time"].widget = TwelveHourTimeInput(
             attrs={"class": input_classes, "type": "time"}
         )
-        self.fields["end_time"].widget = forms.TimeInput(
+        self.fields["end_time"].widget = TwelveHourTimeInput(
             attrs={"class": input_classes, "type": "time"}
         )
         self.fields["is_available"].widget.attrs.update(
@@ -2801,15 +2843,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -2817,13 +2859,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -2979,15 +3021,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -2995,13 +3037,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -3143,15 +3185,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -3159,13 +3201,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -3310,15 +3352,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -3326,13 +3368,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -3634,15 +3676,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -3650,13 +3692,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
@@ -3765,10 +3807,10 @@ class TimetableSlotForm(forms.ModelForm):
             if field_name in self.fields:
                 self.fields[field_name].widget.attrs.update({"class": select_classes})
 
-        self.fields["start_time"].widget = forms.TimeInput(
+        self.fields["start_time"].widget = TwelveHourTimeInput(
             attrs={"class": input_classes, "type": "time"}
         )
-        self.fields["end_time"].widget = forms.TimeInput(
+        self.fields["end_time"].widget = TwelveHourTimeInput(
             attrs={"class": input_classes, "type": "time"}
         )
 
@@ -3843,15 +3885,15 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"],
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
     )
-    daily_start_time = forms.TimeField(
+    daily_start_time = TwelveHourTimeField(
         required=False,
         initial="09:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    daily_end_time = forms.TimeField(
+    daily_end_time = TwelveHourTimeField(
         required=False,
         initial="17:00",
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     period_duration_minutes = forms.IntegerField(
         required=False,
@@ -3859,13 +3901,13 @@ class ProgramScheduleConfigForm(forms.Form):
         initial=60,
         widget=forms.NumberInput(attrs={"min": "15", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_start = forms.TimeField(
+    lunch_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
-    lunch_end = forms.TimeField(
+    lunch_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        widget=TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
     )
     default_practical_periods = forms.IntegerField(
         required=False,
