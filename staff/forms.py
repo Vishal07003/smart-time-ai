@@ -36,15 +36,27 @@ from .utils import generate_next_employee_code
 
 
 class TwelveHourTimeInput(forms.TimeInput):
-    """Reusable 12-hour AM/PM text input that formats internal 24h times as 'hh:mm AM/PM'."""
+    """Single compact readonly 12-hour AM/PM input backed by a global JS popover picker."""
 
     input_type = "text"
 
     def __init__(self, attrs=None, format="%I:%M %p"):
-        merged_attrs = {"placeholder": "09:00 AM"}
+        default_cls = (
+            "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl "
+            "focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none "
+            "transition duration-150 bg-white cursor-pointer"
+        )
+        merged_attrs = {
+            "placeholder": "Select time",
+            "readonly": "readonly",
+            "data-12h-timepicker": "1",
+            "class": default_cls,
+        }
         if attrs:
             merged_attrs.update(attrs)
         merged_attrs["type"] = "text"
+        merged_attrs["readonly"] = "readonly"
+        merged_attrs["data-12h-timepicker"] = "1"
         super().__init__(attrs=merged_attrs, format=format)
 
     def format_value(self, value):
@@ -64,6 +76,7 @@ class TwelveHourTimeField(forms.TimeField):
     """TimeField accepting 12-hour AM/PM (e.g. 09:00 AM, 12:00 PM) and 24-hour inputs."""
 
     def __init__(self, *args, **kwargs):
+        kwargs.setdefault("widget", TwelveHourTimeInput())
         kwargs.setdefault(
             "input_formats",
             ["%I:%M %p", "%I:%M%p", "%I %p", "%H:%M:%S", "%H:%M"],
@@ -71,7 +84,7 @@ class TwelveHourTimeField(forms.TimeField):
         kwargs.setdefault("error_messages", {})
         kwargs["error_messages"].setdefault(
             "invalid",
-            "Enter a valid time in 12-hour format (e.g., 09:00 AM or 04:00 PM).",
+            "Select a valid time in 12-hour format (e.g., 09:00 AM or 04:00 PM).",
         )
         super().__init__(*args, **kwargs)
 
@@ -2787,11 +2800,13 @@ class TeacherAvailabilityForm(forms.ModelForm):
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
 
         self.fields["day"].widget.attrs.update({"class": select_classes})
-        self.fields["start_time"].widget = TwelveHourTimeInput(
-            attrs={"class": input_classes, "type": "time"}
+        self.fields["start_time"] = TwelveHourTimeField(
+            label=self.fields["start_time"].label,
+            required=self.fields["start_time"].required,
         )
-        self.fields["end_time"].widget = TwelveHourTimeInput(
-            attrs={"class": input_classes, "type": "time"}
+        self.fields["end_time"] = TwelveHourTimeField(
+            label=self.fields["end_time"].label,
+            required=self.fields["end_time"].required,
         )
         self.fields["is_available"].widget.attrs.update(
             {"class": "h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"}
@@ -3549,16 +3564,16 @@ class TimetableGenerateForm(forms.Form):
         widget=forms.CheckboxSelectMultiple(attrs={"class": "rounded text-indigo-600 focus:ring-indigo-500"}),
         required=True,
     )
-    daily_start_time = forms.CharField(
-        initial="09:00",
-        widget=forms.TextInput(
-            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "09:00"}
+    daily_start_time = TwelveHourTimeField(
+        initial="09:00 AM",
+        widget=TwelveHourTimeInput(
+            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "09:00 AM"}
         ),
     )
-    daily_end_time = forms.CharField(
-        initial="17:00",
-        widget=forms.TextInput(
-            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "17:00"}
+    daily_end_time = TwelveHourTimeField(
+        initial="04:00 PM",
+        widget=TwelveHourTimeInput(
+            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "04:00 PM"}
         ),
     )
     slot_duration_minutes = forms.IntegerField(
@@ -3569,18 +3584,34 @@ class TimetableGenerateForm(forms.Form):
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "60"}
         ),
     )
-    lunch_break_start = forms.CharField(
+    lunch_break_start = TwelveHourTimeField(
         required=False,
-        widget=forms.TextInput(
-            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "e.g. 13:00"}
+        widget=TwelveHourTimeInput(
+            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "e.g. 01:00 PM"}
         ),
     )
-    lunch_break_end = forms.CharField(
+    lunch_break_end = TwelveHourTimeField(
         required=False,
-        widget=forms.TextInput(
-            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "e.g. 14:00"}
+        widget=TwelveHourTimeInput(
+            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "e.g. 02:00 PM"}
         ),
     )
+
+    def _clean_time_str(self, field_name):
+        val = self.cleaned_data.get(field_name)
+        return val.strftime("%H:%M") if val else ""
+
+    def clean_daily_start_time(self):
+        return self._clean_time_str("daily_start_time")
+
+    def clean_daily_end_time(self):
+        return self._clean_time_str("daily_end_time")
+
+    def clean_lunch_break_start(self):
+        return self._clean_time_str("lunch_break_start")
+
+    def clean_lunch_break_end(self):
+        return self._clean_time_str("lunch_break_end")
 
     # Preferences & Optimization toggles
     prefer_practicals_period = forms.ChoiceField(
@@ -3807,11 +3838,13 @@ class TimetableSlotForm(forms.ModelForm):
             if field_name in self.fields:
                 self.fields[field_name].widget.attrs.update({"class": select_classes})
 
-        self.fields["start_time"].widget = TwelveHourTimeInput(
-            attrs={"class": input_classes, "type": "time"}
+        self.fields["start_time"] = TwelveHourTimeField(
+            label=self.fields["start_time"].label,
+            required=self.fields["start_time"].required,
         )
-        self.fields["end_time"].widget = TwelveHourTimeInput(
-            attrs={"class": input_classes, "type": "time"}
+        self.fields["end_time"] = TwelveHourTimeField(
+            label=self.fields["end_time"].label,
+            required=self.fields["end_time"].required,
         )
 
         self.fields["batch"].required = False
