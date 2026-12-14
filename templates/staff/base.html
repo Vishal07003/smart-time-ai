@@ -627,5 +627,108 @@
         }
     });
     </script>
+<script>
+(function() {
+  if (window.__st12hTimePickerInit) return;
+  window.__st12hTimePickerInit = true;
+
+  var popover = null;
+  var activeInput = null;
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function parse12h(val) {
+    var m = /^\s*(\d{1,2}):(\d{2})\s*(AM|PM)\s*$/i.exec(val || '');
+    if (!m) return { h: '09', min: '00', p: 'AM' };
+    return { h: pad(parseInt(m[1], 10)), min: pad(parseInt(m[2], 10)), p: m[3].toUpperCase() };
+  }
+
+  function closePopover() {
+    if (popover) { popover.remove(); popover = null; }
+    activeInput = null;
+  }
+
+  function openPopover(input) {
+    closePopover();
+    activeInput = input;
+    var parsed = parse12h(input.value);
+
+    popover = document.createElement('div');
+    popover.className = 'fixed z-50 w-64 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl';
+    popover.setAttribute('role', 'dialog');
+    popover.setAttribute('aria-label', 'Select time');
+
+    var hourOpts = '';
+    for (var h = 1; h <= 12; h++) {
+      var hs = pad(h);
+      hourOpts += '<option value="' + hs + '"' + (hs === parsed.h ? ' selected' : '') + '>' + hs + '</option>';
+    }
+    var minOpts = '';
+    for (var m = 0; m < 60; m++) {
+      var ms = pad(m);
+      minOpts += '<option value="' + ms + '"' + (ms === parsed.min ? ' selected' : '') + '>' + ms + '</option>';
+    }
+
+    popover.innerHTML =
+      '<div class="flex items-center justify-between mb-2">' +
+        '<span class="text-xs font-semibold text-slate-600">Select Time</span>' +
+        '<span data-preview class="text-xs font-bold text-indigo-600">' + parsed.h + ':' + parsed.min + ' ' + parsed.p + '</span>' +
+      '</div>' +
+      '<div class="grid grid-cols-3 gap-1.5 mb-3">' +
+        '<select data-h class="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white">' + hourOpts + '</select>' +
+        '<select data-m class="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white">' + minOpts + '</select>' +
+        '<select data-p class="px-2 py-1.5 text-sm border border-slate-300 rounded-lg bg-white">' +
+          '<option value="AM"' + (parsed.p === 'AM' ? ' selected' : '') + '>AM</option>' +
+          '<option value="PM"' + (parsed.p === 'PM' ? ' selected' : '') + '>PM</option>' +
+        '</select>' +
+      '</div>' +
+      '<div class="flex items-center justify-end gap-1.5">' +
+        (!input.required ? '<button type="button" data-clear class="px-2.5 py-1 text-xs font-medium text-slate-500 hover:text-slate-700 rounded-lg">Clear</button>' : '') +
+        '<button type="button" data-cancel class="px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg">Cancel</button>' +
+        '<button type="button" data-apply class="px-3 py-1 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg">Apply</button>' +
+      '</div>';
+
+    document.body.appendChild(popover);
+    var rect = input.getBoundingClientRect();
+    var top = Math.min(rect.bottom + 6, window.innerHeight - popover.offsetHeight - 8);
+    var left = Math.min(rect.left, window.innerWidth - popover.offsetWidth - 8);
+    popover.style.top = Math.max(8, top) + 'px';
+    popover.style.left = Math.max(8, left) + 'px';
+
+    var selH = popover.querySelector('[data-h]');
+    var selM = popover.querySelector('[data-m]');
+    var selP = popover.querySelector('[data-p]');
+    var preview = popover.querySelector('[data-preview]');
+    function updatePreview() { preview.textContent = selH.value + ':' + selM.value + ' ' + selP.value; }
+    selH.addEventListener('change', updatePreview);
+    selM.addEventListener('change', updatePreview);
+    selP.addEventListener('change', updatePreview);
+
+    popover.querySelector('[data-apply]').addEventListener('click', function() {
+      input.value = selH.value + ':' + selM.value + ' ' + selP.value;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      closePopover();
+    });
+    var clearBtn = popover.querySelector('[data-clear]');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function() {
+        input.value = '';
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        closePopover();
+      });
+    }
+    popover.querySelector('[data-cancel]').addEventListener('click', closePopover);
+  }
+
+  document.addEventListener('click', function(e) {
+    var inp = e.target.closest('input[data-12h-timepicker="1"]');
+    if (inp) { e.preventDefault(); openPopover(inp); return; }
+    if (popover && !popover.contains(e.target)) { closePopover(); }
+  });
+  document.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') closePopover();
+  });
+})();
+</script>
 </body>
 </html>
