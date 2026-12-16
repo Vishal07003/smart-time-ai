@@ -269,9 +269,91 @@ class TeacherListView(StaffRequiredMixin, View):
             "inactive_teachers_count": inactive_teachers_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 def _teacher_form_context():
@@ -461,9 +543,91 @@ class TeacherDetailView(StaffRequiredMixin, View):
             "availabilities": availabilities,
             "leaves": leaves,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class TeacherToggleStatusView(StaffRequiredMixin, View):
@@ -598,9 +762,91 @@ class StudentListView(StaffRequiredMixin, View):
             "inactive_students_count": inactive_students_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class StudentCreateView(StaffRequiredMixin, View):
@@ -717,9 +963,91 @@ class StudentDetailView(StaffRequiredMixin, View):
         context = {
             "student": student,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class StudentToggleStatusView(StaffRequiredMixin, View):
@@ -812,9 +1140,91 @@ class AcademicDepartmentListView(StaffRequiredMixin, View):
             "total_departments_count": total_departments_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class AcademicDepartmentCreateView(StaffRequiredMixin, View):
@@ -910,9 +1320,91 @@ class AcademicProgramListView(StaffRequiredMixin, View):
             "total_programs_count": total_programs_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class AcademicProgramCreateView(StaffRequiredMixin, View):
@@ -1020,9 +1512,91 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
             "total_semesters_count": total_semesters_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class AcademicSemesterCreateView(StaffRequiredMixin, View):
@@ -1129,9 +1703,91 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
             "total_divisions_count": total_divisions_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class AcademicDivisionCreateView(StaffRequiredMixin, View):
@@ -1236,9 +1892,91 @@ class AcademicBatchListView(StaffRequiredMixin, View):
             "total_batches_count": total_batches_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class AcademicBatchCreateView(StaffRequiredMixin, View):
@@ -1365,9 +2103,91 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             "tutorial_count": tutorial_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class AcademicSubjectCreateView(StaffRequiredMixin, View):
@@ -1449,9 +2269,91 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
             "assigned_teachers": assigned_teachers,
             "timetable_slots": timetable_slots,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 
@@ -1879,9 +2781,91 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
         context = {
             "hierarchy_json": hierarchy_data,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
     def post(self, request, *args, **kwargs):
         import json
@@ -2326,9 +3310,91 @@ class ClassroomListView(StaffRequiredMixin, View):
             "maintenance_count": maintenance_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class ClassroomCreateView(StaffRequiredMixin, View):
@@ -2442,9 +3508,91 @@ class LaboratoryListView(StaffRequiredMixin, View):
             "maintenance_count": maintenance_count,
             "preserved_querystring": preserved_querystring,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class LaboratoryCreateView(StaffRequiredMixin, View):
@@ -2582,8 +3730,17 @@ class TimetableListView(StaffRequiredMixin, View):
         programs = Program.objects.all().order_by("name")
         semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
 
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            back_url = next_url
+        else:
+            back_url = reverse("staff:timetables")
+
         context = {
             "page_obj": page_obj,
+            "show_history": show_history,
+            "back_url": back_url,
             "paginator": paginator,
             "q": q,
             "current_program": program_id,
@@ -2599,9 +3756,93 @@ class TimetableListView(StaffRequiredMixin, View):
             "preserved_querystring": preserved_querystring,
             "status_choices": Timetable.Status.choices,
         }
+        if show_history:
+            return render(request, "staff/timetables/version_history.html", context)
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class TimetableCreateView(StaffRequiredMixin, View):
@@ -2799,9 +4040,91 @@ class TimetableDetailView(StaffRequiredMixin, View):
             "current_division": division_filter,
             "other_versions": other_versions,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class TimetableSlotCreateView(StaffRequiredMixin, View):
@@ -3569,9 +4892,91 @@ class TimetableConflictListView(StaffRequiredMixin, View):
             "status_choices": TimetableConflict.Status.choices,
             "total_conflicts": conflicts_qs.count(),
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
     def post(self, request, *args, **kwargs):
         # Action handler: re-run conflict detection or update status
@@ -3860,6 +5265,20 @@ class TimetablePublishView(StaffRequiredMixin, View):
                 prev.save(update_fields=["status", "updated_at"])
                 TimetableHistoryService.log_timetable_archived(prev, changed_by=request.user)
 
+            # Retention: keep latest 3 previous non-published versions; archive older ones safely
+            older_drafts = list(
+                Timetable.objects.filter(
+                    semester=timetable.semester,
+                    academic_year=timetable.academic_year,
+                )
+                .exclude(pk=timetable.pk)
+                .exclude(status__in=[Timetable.Status.PUBLISHED, Timetable.Status.ARCHIVED])
+                .order_by("-version", "-created_at")[3:]
+            )
+            for old_tt in older_drafts:
+                old_tt.status = Timetable.Status.ARCHIVED
+                old_tt.save(update_fields=["status", "updated_at"])
+
             old_status = timetable.status
             timetable.status = Timetable.Status.PUBLISHED
             from django.utils import timezone
@@ -3895,9 +5314,91 @@ class TimetableVersionHistoryView(StaffRequiredMixin, View):
             "timetable": timetable,
             "versions": versions,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class TimetableChangeLogView(StaffRequiredMixin, View):
@@ -3947,9 +5448,91 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
             "current_action": action_filter,
             "actions": TimetableChangeLog.Action.choices,
         }
+        from django.utils.http import url_has_allowed_host_and_scheme
+        next_url = request.GET.get("next", "").strip()
+        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+            context["back_url"] = next_url
+        else:
+            context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
         return render(request, self.template_name, context)
+
+
+class TimetableCreateDraftView(StaffRequiredMixin, View):
+    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import Max
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            max_ver = (
+                Timetable.objects.filter(
+                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
+                ).aggregate(Max("version"))["version__max"]
+                or 0
+            )
+            new_draft = Timetable.objects.create(
+                semester=pub_tt.semester,
+                academic_year=pub_tt.academic_year,
+                version=max_ver + 1,
+                status=Timetable.Status.DRAFT,
+                created_by=request.user,
+            )
+            slots_to_copy = [
+                TimetableSlot(
+                    timetable=new_draft,
+                    division=s.division,
+                    batch=s.batch,
+                    subject=s.subject,
+                    teacher=s.teacher,
+                    classroom=s.classroom,
+                    laboratory=s.laboratory,
+                    day=s.day,
+                    start_time=s.start_time,
+                    end_time=s.end_time,
+                    session_type=s.session_type,
+                )
+                for s in pub_tt.slots.all()
+            ]
+            if slots_to_copy:
+                TimetableSlot.objects.bulk_create(slots_to_copy)
+        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
+        return redirect("staff:timetable_detail", id=new_draft.id)
+
+
+class TimetableWithdrawView(StaffRequiredMixin, View):
+    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+
+        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
+        with transaction.atomic():
+            pub_tt.status = Timetable.Status.ARCHIVED
+            pub_tt.save(update_fields=["status", "updated_at"])
+        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
+        return redirect("staff:timetables")
+
+
+class TimetableDeleteView(StaffRequiredMixin, View):
+    """Permanently delete a regular timetable version and its slots (POST-only)."""
+
+    def post(self, request, id, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        tt = get_object_or_404(Timetable, id=id)
+        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
+        try:
+            with transaction.atomic():
+                tt.delete()
+            messages.success(request, f"Deleted timetable {label}.")
+        except ProtectedError:
+            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
+        return redirect("staff:timetables")
 
 
 class SubstitutionManageView(StaffRequiredMixin, View):
