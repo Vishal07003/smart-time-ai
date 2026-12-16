@@ -4,6 +4,14 @@
 {% block header_title %}Timetable Management{% endblock %}
 
 {% block content %}
+{% if show_history %}
+<div class="mb-4 flex items-center justify-between rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3">
+    <span class="text-xs font-semibold text-indigo-900">Viewing Version History</span>
+    <a href="{% url 'staff:timetables' %}" class="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition">
+        ← Back to Timetables
+    </a>
+</div>
+{% endif %}
 <div class="space-y-6 w-full w-full">
     <!-- Header Section -->
     <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -209,7 +217,9 @@
                                 <td class="px-5 py-4 text-right">
                                     <div class="flex items-center justify-end gap-1.5">
                                         <a href="{% url 'staff:timetable_detail' id=tt.id %}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">View Grid</a>
+                                        {% if not show_history %}
                                         <a href="?history_semester={{ tt.semester_id }}&history_year={{ tt.academic_year }}" class="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs transition">View History</a>
+                                        {% endif %}
                                             View Grid
                                         </a>
                                         <a href="{% url 'staff:timetable_versions' id=tt.id %}" title="Versions" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
