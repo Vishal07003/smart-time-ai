@@ -3941,6 +3941,10 @@ class SubstitutionManageView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         leave_id = request.GET.get("leave")
+        pending_leaves = TeacherLeave.objects.filter(
+            status=TeacherLeave.Status.PENDING
+        ).select_related("teacher", "teacher__user").order_by("start_date", "-created_at")
+
         approved_leaves = TeacherLeave.objects.filter(
             status=TeacherLeave.Status.APPROVED
         ).select_related("teacher", "teacher__user").order_by("-start_date")
@@ -3971,6 +3975,7 @@ class SubstitutionManageView(StaffRequiredMixin, View):
             request,
             self.template_name,
             {
+                "pending_leaves": pending_leaves,
                 "approved_leaves": approved_leaves,
                 "selected_leave": selected_leave,
                 "suggestions_data": suggestions_data,
