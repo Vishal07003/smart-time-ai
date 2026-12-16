@@ -2515,7 +2515,7 @@ class TimetableListView(StaffRequiredMixin, View):
     template_name = "staff/timetables/list.html"
 
     def get(self, request, *args, **kwargs):
-        queryset = Timetable.objects.select_related("semester", "semester__program", "semester__program__department", "created_by").all().order_by("-academic_year", "semester__program__name", "semester__number", "-version")
+        queryset = Timetable.objects.select_related("semester", "semester__program", "semester__program__department", "created_by").all().order_by("-created_at", "-version", "-id")
 
         q = request.GET.get("q", "").strip()
         program_id = request.GET.get("program", "").strip()
@@ -2541,6 +2541,27 @@ class TimetableListView(StaffRequiredMixin, View):
 
         if academic_year:
             queryset = queryset.filter(academic_year__icontains=academic_year)
+
+        history_semester = request.GET.get("history_semester", "").strip()
+        history_year = request.GET.get("history_year", "").strip()
+        show_history = bool(history_semester or history_year or request.GET.get("show_history") == "1")
+        if history_semester:
+            queryset = queryset.filter(semester_id=history_semester)
+        if history_year:
+            queryset = queryset.filter(academic_year=history_year)
+
+        if not show_history:
+            seen_draft_contexts = set()
+            filtered_items = []
+            for tt in queryset:
+                if tt.status == Timetable.Status.PUBLISHED:
+                    filtered_items.append(tt)
+                else:
+                    ctx_key = (tt.semester_id, tt.academic_year)
+                    if ctx_key not in seen_draft_contexts:
+                        seen_draft_contexts.add(ctx_key)
+                        filtered_items.append(tt)
+            queryset = filtered_items
 
         # Statistics
         total_timetables = Timetable.objects.count()
