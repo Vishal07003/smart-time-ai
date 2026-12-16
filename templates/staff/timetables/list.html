@@ -208,7 +208,8 @@
                                 </td>
                                 <td class="px-5 py-4 text-right">
                                     <div class="flex items-center justify-end gap-1.5">
-                                        <a href="{% url 'staff:timetable_detail' id=tt.id %}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">
+                                        <a href="{% url 'staff:timetable_detail' id=tt.id %}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">View Grid</a>
+                                        <a href="?history_semester={{ tt.semester_id }}&history_year={{ tt.academic_year }}" class="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs transition">View History</a>
                                             View Grid
                                         </a>
                                         <a href="{% url 'staff:timetable_versions' id=tt.id %}" title="Versions" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
