@@ -134,10 +134,29 @@ class StaffDashboardHomeView(StaffRequiredMixin, TemplateView):
             context["summary"] = dashboard_data.get("summary", {})
             context["today"] = dashboard_data.get("today", {})
             context["conflicts"] = dashboard_data.get("conflicts", [])
-            context["recent_changes"] = dashboard_data.get("recent_changes", [])
+            recent = dashboard_data.get("recent_changes", [])
+            for ch in recent:
+                if isinstance(ch, dict) and "action" in ch and "action_label" not in ch:
+                    ch["action_label"] = str(ch["action"]).replace("_", " ").title()
+            context["recent_changes"] = recent
             context["teacher_leaves"] = dashboard_data.get("teacher_leaves", [])
             context["substitutions"] = dashboard_data.get("substitutions", [])
             context["quick_actions"] = dashboard_data.get("quick_actions", {})
+
+            from django.utils import timezone
+            from academics.models import Division, TeacherLeave, Timetable
+            today_date = timezone.localdate()
+            context["active_divisions_count"] = Division.objects.count()
+            context["published_timetables_count"] = Timetable.objects.filter(
+                status=Timetable.Status.PUBLISHED
+            ).count()
+            context["approved_absences_today"] = list(
+                TeacherLeave.objects.filter(
+                    status=TeacherLeave.Status.APPROVED,
+                    start_date__lte=today_date,
+                    end_date__gte=today_date,
+                ).select_related("teacher", "teacher__user")[:10]
+            )
         except Exception as exc:
             logger.error("Error generating staff dashboard data: %s", exc, exc_info=True)
             context["dashboard"] = {}
