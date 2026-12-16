@@ -58,6 +58,7 @@ from .views import (
     TimetableConflictListView,
     TimetableCreateView,
     TimetableCreateDraftView,
+    TimetableDeleteView,
     TimetableDetailView,
     TimetableWithdrawView,
     TimetableGenerateView,
@@ -166,6 +167,7 @@ urlpatterns = [
     path("timetables/<uuid:id>/publish/", TimetablePublishView.as_view(), name="timetable_publish"),
     path("timetables/<uuid:id>/create-draft/", TimetableCreateDraftView.as_view(), name="timetable_create_draft"),
     path("timetables/<uuid:id>/withdraw/", TimetableWithdrawView.as_view(), name="timetable_withdraw"),
+    path("timetables/<uuid:id>/delete/", TimetableDeleteView.as_view(), name="timetable_delete"),
     path("timetables/<uuid:id>/versions/", TimetableVersionHistoryView.as_view(), name="timetable_versions"),
 
     # Timetable Slot CRUD
