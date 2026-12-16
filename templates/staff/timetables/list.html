@@ -7,7 +7,7 @@
 {% if show_history %}
 <div class="mb-4 flex items-center justify-between rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3">
     <span class="text-xs font-semibold text-indigo-900">Viewing Version History</span>
-    <a href="{% url 'staff:timetables' %}" class="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition">
+    <a href="{{ back_url|default:'' }}" class="px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition">
         ← Back to Timetables
     </a>
 </div>
@@ -216,26 +216,16 @@
                                 </td>
                                 <td class="px-5 py-4 text-right">
                                     <div class="flex items-center justify-end gap-1.5">
-                                        <a href="{% url 'staff:timetable_detail' id=tt.id %}" class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">View Grid</a>
-                                        {% if tt.status == 'PUBLISHED' %}
-                                        <form method="post" action="{% url 'staff:timetable_create_draft' id=tt.id %}" class="inline">
+                                        <a href="{% url 'staff:timetable_detail' id=tt.id %}?next={{ request.get_full_path|urlencode }}" class="whitespace-nowrap px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition">View Grid</a>
+                                        <form method="post" action="{% url 'staff:timetable_delete' id=tt.id %}" class="inline" onsubmit="return confirm('{{ tt.semester|escapejs }} | {{ tt.academic_year|escapejs }} | v{{ tt.version }} | {{ tt.status }} | {{ tt.slots.count }} slots\n\nYou are about to permanently delete this timetable version and its associated slots. This action cannot be undone.');">
                                             {% csrf_token %}
-                                            <button type="submit" class="px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs transition">Create New Draft</button>
+                                            <button type="submit" class="whitespace-nowrap px-2.5 py-1.5 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-semibold text-xs transition">Delete</button>
                                         </form>
-                                        <form method="post" action="{% url 'staff:timetable_withdraw' id=tt.id %}" class="inline" onsubmit="return confirm('Withdraw this published timetable? It will be archived and its history preserved.');">
-                                            {% csrf_token %}
-                                            <button type="submit" class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-xs transition">Withdraw</button>
-                                        </form>
-                                        {% endif %}
                                         {% if not show_history %}
-                                        <a href="?history_semester={{ tt.semester_id }}&history_year={{ tt.academic_year }}" class="whitespace-nowrap px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100 text-indigo-700 font-semibold text-xs transition">View History</a>
-                                        {% endif %}
-                                        <a href="{% url 'staff:timetable_versions' id=tt.id %}" title="Versions" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+                                        <a href="?history_semester={{ tt.semester_id }}&history_year={{ tt.academic_year }}&next={{ request.get_full_path|urlencode }}" title="Version History" aria-label="Version History" class="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition">
                                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
                                         </a>
-                                        <a href="{% url 'staff:timetable_history' %}?timetable={{ tt.id }}" title="Change History" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
-                                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                                        </a>
+                                        {% endif %}
                                     </div>
                                 </td>
                             </tr>
