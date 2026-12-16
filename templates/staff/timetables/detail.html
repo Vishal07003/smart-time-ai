@@ -5,6 +5,9 @@
 
 {% block content %}
 <div class="space-y-6 w-full w-full">
+    <div>
+        {% include "staff/partials/back_button.html" with back_url=back_url fallback_url="/staff/timetables/" label="Back to Timetables" %}
+    </div>
     <!-- Top Metadata Card -->
     <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div>
@@ -59,6 +62,16 @@
         <!-- Action Buttons -->
         <div class="flex flex-wrap items-center gap-2.5">
             <!-- Conflict Check -->
+            {% if timetable.status == 'PUBLISHED' %}
+            <form method="post" action="{% url 'staff:timetable_create_draft' id=timetable.id %}" class="inline">
+                {% csrf_token %}
+                <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition">Edit (Create Draft)</button>
+            </form>
+            <form method="post" action="{% url 'staff:timetable_withdraw' id=timetable.id %}" class="inline" onsubmit="return confirm('Withdraw this published timetable? It will be archived and its history preserved.');">
+                {% csrf_token %}
+                <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition">Withdraw</button>
+            </form>
+            {% endif %}
             <a href="{% url 'staff:timetable_conflicts' %}?timetable={{ timetable.id }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold {% if conflict_count > 0 %}bg-red-50 text-red-700 border border-red-200 hover:bg-red-100{% else %}bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100{% endif %} transition">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="10"></circle>
@@ -81,7 +94,7 @@
             </a>
 
             <!-- Add Slot (if not archived) -->
-            {% if timetable.status != "ARCHIVED" %}
+            {% if timetable.status != "ARCHIVED" and timetable.status != "PUBLISHED" %}
                 <a href="{% url 'staff:timetable_slot_create' timetable_id=timetable.id %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold transition">
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                         <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -152,11 +165,6 @@
     <!-- Weekly Grid (Monday–Saturday) -->
     <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
         <div class="overflow-x-auto">
-            {% if timetable.status == 'PUBLISHED' %}
-            <div class="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
-                <strong>Published Timetable — Read-Only:</strong> Direct editing, drag-and-drop, and slot deletion are disabled. Generate a new draft version to make changes.
-            </div>
-            {% endif %}
             <div id="editorConflictBanner" class="hidden mb-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800"></div>
             <table class="w-full border-collapse min-w-[900px]">
                 <thead>
@@ -259,7 +267,7 @@
                                                         {% endif %}
 
                                                         <!-- Slot Edit/Delete Quick Actions (if not archived) -->
-                                                        {% if timetable.status != "ARCHIVED" %}
+                                                        {% if timetable.status != "ARCHIVED" and timetable.status != "PUBLISHED" %}
                                                             <div class="opacity-0 group-hover:opacity-100 transition flex items-center gap-1">
                                                                 <a href="{% url 'staff:timetable_slot_edit' timetable_id=timetable.id slot_id=s.id %}" title="Edit Slot" class="p-0.5 rounded text-slate-500 hover:text-indigo-600 hover:bg-white transition">
                                                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
