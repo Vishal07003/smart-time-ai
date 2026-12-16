@@ -3698,7 +3698,9 @@ class TimetableListView(StaffRequiredMixin, View):
         if history_year:
             queryset = queryset.filter(academic_year=history_year)
 
-        if not show_history:
+        if show_history:
+            queryset = queryset[:5]
+        else:
             seen_draft_contexts = set()
             filtered_items = []
             for tt in queryset:
