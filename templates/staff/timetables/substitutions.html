@@ -4,6 +4,9 @@
 
 {% block content %}
 <div class="space-y-6">
+    <div>
+        {% include "staff/partials/back_button.html" with fallback_url="/staff/timetables/" label="Back to Timetables" %}
+    </div>
     <!-- Pending Leave Requests -->
     <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
         <div class="flex items-center justify-between mb-3">
