@@ -5,7 +5,6 @@ from .models import (
     Department,
     Division,
     Laboratory,
-    PracticalBatch,
     Program,
     Notification,
     Semester,
@@ -77,20 +76,6 @@ class DivisionAdmin(admin.ModelAdmin):
     readonly_fields = ("id", "created_at", "updated_at")
 
 
-@admin.register(PracticalBatch)
-class PracticalBatchAdmin(admin.ModelAdmin):
-    list_display = (
-        "name",
-        "division",
-        "capacity",
-        "created_at",
-    )
-    list_filter = (
-        "division__semester__academic_year",
-        "division__semester__program",
-    )
-    search_fields = ("name", "division__name")
-    ordering = ("division", "name")
     readonly_fields = ("id", "created_at", "updated_at")
 
 
@@ -263,7 +248,6 @@ class TimetableSlotAdmin(admin.ModelAdmin):
     list_display = (
         "timetable",
         "division",
-        "batch",
         "subject",
         "teacher",
         "day",
