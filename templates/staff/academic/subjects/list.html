@@ -133,6 +133,18 @@
                         </option>
                     {% endfor %}
                 </select>
+                <select name="semester" onchange="this.form.submit()" class="px-3 py-2 text-xs text-slate-700 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                    <option value="">All Semesters</option>
+                    {% for sem in semesters %}
+                        <option value="{{ sem.id }}" {% if current_semester == sem.id|stringformat:"s" %}selected{% endif %}>{{ sem.program.code }} Sem {{ sem.number }}</option>
+                    {% endfor %}
+                </select>
+                <select name="division" onchange="this.form.submit()" class="px-3 py-2 text-xs text-slate-700 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                    <option value="">All Divisions</option>
+                    {% for div in divisions %}
+                        <option value="{{ div.id }}" {% if current_division == div.id|stringformat:"s" %}selected{% endif %}>Div {{ div.name }}</option>
+                    {% endfor %}
+                </select>
 
                 <select name="type" onchange="this.form.submit()" class="px-3 py-2 text-xs text-slate-700 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
                     <option value="">All Delivery Types</option>
@@ -234,6 +246,20 @@
                                                 <circle cx="12" cy="12" r="3"></circle>
                                             </svg>
                                         </a>
+                                        <form method="post" action="{% url 'staff:academic_subjects' %}" class="inline-flex items-center gap-1 mr-1">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="subject_id" value="{{ subj.id }}">
+                                            <input type="hidden" name="division_id" value="{{ current_division }}">
+                                            <input type="hidden" name="academic_year" value="{{ current_academic_year }}">
+                                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <select name="teacher_id" class="px-2 py-1 text-[11px] border border-slate-200 rounded-lg bg-white text-slate-700 max-w-[140px]">
+                                                <option value="">Assign Teacher...</option>
+                                                {% for t in teachers %}
+                                                <option value="{{ t.id }}">{{ t.user.get_full_name|default:t.user.username }}</option>
+                                                {% endfor %}
+                                            </select>
+                                            <button type="submit" class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold hover:bg-indigo-700 transition">Assign</button>
+                                        </form>
                                         <a href="{% url 'staff:academic_subject_edit' id=subj.id %}" class="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition" title="Edit Subject">
                                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
@@ -288,7 +314,8 @@
                         No curricular subjects have been added to the academic programs yet.
                     {% endif %}
                 </p>
-                <a href="{% url 'staff:academic_subject_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+                <a href="{% url 'staff:curriculum_matrix' %}" class="px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold transition">Curriculum Matrix</a>
+        <a href="{% url 'staff:academic_subject_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
                     + Add Subject
                 </a>
             </div>
