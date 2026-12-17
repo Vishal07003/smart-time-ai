@@ -1,0 +1,102 @@
+{% extends "staff/base.html" %}
+
+{% block header_title %}Curriculum &amp; Teacher Assignment Matrix{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+    <div>
+        {% include "staff/partials/back_button.html" with fallback_url="/staff/academic/subjects/" label="Back to Subjects" %}
+    </div>
+
+    <!-- Step 1: Academic Context -->
+    <div class="rounded-2xl border border-slate-200 bg-white p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h2 class="text-sm font-bold text-slate-900">1. Academic Context</h2>
+            <div class="flex items-center gap-2">
+                <a href="{% url 'staff:academic_subject_create' %}" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">+ Add Subject</a>
+                <a href="{% url 'staff:teacher_create' %}" class="px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">+ Add Teacher</a>
+            </div>
+        </div>
+        <form method="get" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <select name="program" onchange="this.form.submit()" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                <option value="">All Programs</option>
+                {% for p in programs %}
+                    <option value="{{ p.id }}" {% if current_program == p.id|stringformat:"s" %}selected{% endif %}>{{ p.code }} · {{ p.name }}</option>
+                {% endfor %}
+            </select>
+            <select name="semester" onchange="this.form.submit()" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                {% for sem in semesters %}
+                    <option value="{{ sem.id }}" {% if current_semester == sem.id|stringformat:"s" %}selected{% endif %}>{{ sem.program.code }} Sem {{ sem.number }}</option>
+                {% endfor %}
+            </select>
+            <select name="academic_year" onchange="this.form.submit()" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                {% for ay in academic_years %}
+                    <option value="{{ ay }}" {% if current_academic_year == ay %}selected{% endif %}>{{ ay }}</option>
+                {% endfor %}
+            </select>
+        </form>
+    </div>
+
+    <!-- Step 2 & 3: Curriculum & Assignment Matrix -->
+    {% if selected_sem %}
+    <form method="post" onsubmit="return confirm('Save all division-wise teacher assignments for {{ selected_sem|escapejs }} ({{ current_academic_year|escapejs }})?');">
+        {% csrf_token %}
+        <input type="hidden" name="program_id" value="{{ current_program }}">
+        <input type="hidden" name="semester_id" value="{{ selected_sem.id }}">
+        <input type="hidden" name="academic_year" value="{{ current_academic_year }}">
+
+        <div class="rounded-2xl border border-slate-200 bg-white overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                    <tr class="border-b border-slate-200 bg-slate-50/70 text-slate-600">
+                        <th class="px-4 py-3 font-semibold">Subject (Shared Curriculum)</th>
+                        {% for div in divisions %}
+                        <th class="px-4 py-3 font-semibold">Division {{ div.name }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for row in matrix_rows %}
+                    <tr class="hover:bg-slate-50/50">
+                        <td class="px-4 py-3">
+                            <div class="font-bold text-slate-800">{{ row.subject.code }} · {{ row.subject.name }}</div>
+                            <div class="text-[11px] text-slate-500">
+                                Lec: {{ row.subject.weekly_lectures }} · Prac: {{ row.subject.weekly_practicals }}
+                                {% if row.subject.practical_duration_minutes %}({{ row.subject.practical_duration_minutes }}m){% endif %}
+                            </div>
+                        </td>
+                        {% for cell in row.cells %}
+                        <td class="px-4 py-3">
+                            <select name="assign_{{ row.subject.id }}_{{ cell.division.id }}" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
+                                <option value="">— Unassigned —</option>
+                                {% for t in teachers %}
+                                    <option value="{{ t.id }}" {% if cell.teacher_id == t.id %}selected{% endif %}>
+                                        {{ t.user.get_full_name|default:t.user.username }}
+                                    </option>
+                                {% endfor %}
+                            </select>
+                        </td>
+                        {% endfor %}
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="{{ divisions|length|add:1 }}" class="px-4 py-8 text-center text-slate-500">
+                            No subjects assigned to {{ selected_sem }}.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        {% if matrix_rows and divisions %}
+        <div class="mt-4 flex justify-end">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
+                Save All Assignments
+            </button>
+        </div>
+        {% endif %}
+    </form>
+    {% endif %}
+</div>
+{% endblock %}
