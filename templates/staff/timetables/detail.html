@@ -67,9 +67,9 @@
                 {% csrf_token %}
                 <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition">Edit (Create Draft)</button>
             </form>
-            <form method="post" action="{% url 'staff:timetable_withdraw' id=timetable.id %}" class="inline" onsubmit="return confirm('Withdraw this published timetable? It will be archived and its history preserved.');">
+            <form id="withdrawTimetableForm" method="post" action="{% url 'staff:timetable_withdraw' id=timetable.id %}" class="inline">
                 {% csrf_token %}
-                <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition">Withdraw</button>
+                <button type="button" onclick="openGlobalConfirmModal('withdrawTimetableForm', 'Withdraw Published Timetable?', 'Are you sure you want to withdraw this published timetable? It will be archived and its history preserved.', 'Withdraw', 'bg-rose-600 hover:bg-rose-700')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 transition cursor-pointer">Withdraw</button>
             </form>
             {% endif %}
             <a href="{% url 'staff:timetable_conflicts' %}?timetable={{ timetable.id }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold {% if conflict_count > 0 %}bg-red-50 text-red-700 border border-red-200 hover:bg-red-100{% else %}bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100{% endif %} transition">
