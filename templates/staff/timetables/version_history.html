@@ -21,11 +21,11 @@
         </div>
         {% if history_semester and history_year %}
             {% if older_versions_count > 0 %}
-            <form method="post" action="{% url 'staff:timetable_bulk_delete_older' %}" onsubmit="return confirm('You are about to permanently delete {{ older_versions_count }} older timetable version(s) beyond the latest 5 for this Semester and Academic Year. This action cannot be undone.');">
+            <form id="bulkDeleteOlderForm" method="post" action="{% url 'staff:timetable_bulk_delete_older' %}">
                 {% csrf_token %}
                 <input type="hidden" name="semester_id" value="{{ history_semester }}">
                 <input type="hidden" name="academic_year" value="{{ history_year }}">
-                <button type="submit" class="px-3 py-1.5 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 text-xs font-semibold text-rose-700 transition">
+                <button type="button" onclick="openGlobalConfirmModal('bulkDeleteOlderForm', 'Delete Older Versions?', 'You are about to permanently delete {{ older_versions_count }} older timetable version(s) beyond the latest 5 for this Semester and Academic Year. This action cannot be undone.', 'Delete Older Versions', 'bg-rose-600 hover:bg-rose-700')" class="px-3 py-1.5 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 text-xs font-semibold text-rose-700 transition cursor-pointer">
                     Delete Older Versions ({{ older_versions_count }})
                 </button>
             </form>
@@ -60,9 +60,9 @@
                     <td class="px-4 py-3 text-slate-500">{{ tt.created_at|date:"M d, Y H:i" }}</td>
                     <td class="px-4 py-3 text-right whitespace-nowrap space-x-1.5">
                         <a href="{% url 'staff:timetable_detail' id=tt.id %}?next={{ request.get_full_path|urlencode }}" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold transition">View</a>
-                        <form method="post" action="{% url 'staff:timetable_delete' id=tt.id %}" class="inline" onsubmit="return confirm('{{ tt.semester|escapejs }} | {{ tt.academic_year|escapejs }} | v{{ tt.version }} | {{ tt.status }} | {{ tt.slots.count }} slots\n\nYou are about to permanently delete this timetable version and its associated slots. This action cannot be undone.');">
+                        <form id="del_vh_tt_{{ tt.id }}" method="post" action="{% url 'staff:timetable_delete' id=tt.id %}" class="inline">
                             {% csrf_token %}
-                            <button type="submit" class="px-2.5 py-1 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-semibold transition">Delete</button>
+                            <button type="button" onclick="openGlobalConfirmModal('del_vh_tt_{{ tt.id }}', 'Delete Timetable Version?', '{{ tt.semester|escapejs }} | {{ tt.academic_year|escapejs }} | v{{ tt.version }} | {{ tt.status }} | {{ tt.slots.count }} slots — You are about to permanently delete this timetable version and its associated slots. This action cannot be undone.', 'Delete', 'bg-rose-600 hover:bg-rose-700')" class="px-2.5 py-1 rounded-lg border border-rose-300 bg-white hover:bg-rose-50 text-rose-700 font-semibold transition cursor-pointer">Delete</button>
                         </form>
                     </td>
                 </tr>
