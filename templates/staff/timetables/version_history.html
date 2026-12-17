@@ -19,6 +19,20 @@
                 {% endwith %}
             {% endif %}
         </div>
+        {% if history_semester and history_year %}
+            {% if older_versions_count > 0 %}
+            <form method="post" action="{% url 'staff:timetable_bulk_delete_older' %}" onsubmit="return confirm('You are about to permanently delete {{ older_versions_count }} older timetable version(s) beyond the latest 5 for this Semester and Academic Year. This action cannot be undone.');">
+                {% csrf_token %}
+                <input type="hidden" name="semester_id" value="{{ history_semester }}">
+                <input type="hidden" name="academic_year" value="{{ history_year }}">
+                <button type="submit" class="px-3 py-1.5 rounded-xl border border-rose-300 bg-white hover:bg-rose-50 text-xs font-semibold text-rose-700 transition">
+                    Delete Older Versions ({{ older_versions_count }})
+                </button>
+            </form>
+            {% else %}
+            <span class="text-xs text-slate-400">5 or fewer versions — nothing to clean up.</span>
+            {% endif %}
+        {% endif %}
     </div>
 
     <!-- Version List -->
