@@ -1,8 +1,5 @@
 from django.urls import path
 from .views import (
-    AcademicBatchCreateView,
-    AcademicBatchEditView,
-    AcademicBatchListView,
     AcademicDepartmentCreateView,
     AcademicDepartmentEditView,
     AcademicDepartmentListView,
@@ -24,6 +21,7 @@ from .views import (
     AcademicSubjectDetailView,
     AcademicSubjectEditView,
     AcademicSubjectListView,
+    CurriculumMatrixView,
     ClassroomCreateView,
     ClassroomDetailView,
     ClassroomEditView,
@@ -36,7 +34,6 @@ from .views import (
     StaffDashboardHomeView,
     StaffLoginView,
     StaffLogoutView,
-    StudentBatchesApiView,
     StudentCreateView,
     StudentDetailView,
     StudentEditView,
@@ -57,6 +54,7 @@ from .views import (
     TimetableChangeLogView,
     TimetableConflictListView,
     TimetableCreateView,
+    TimetableBulkDeleteOlderView,
     TimetableCreateDraftView,
     TimetableDeleteView,
     TimetableDetailView,
@@ -104,7 +102,6 @@ urlpatterns = [
     path("students/<uuid:id>/", StudentDetailView.as_view(), name="student_detail"),
     path("students/<uuid:id>/edit/", StudentEditView.as_view(), name="student_edit"),
     path("students/<uuid:id>/toggle-status/", StudentToggleStatusView.as_view(), name="student_toggle_status"),
-    path("api/batches-by-division/", StudentBatchesApiView.as_view(), name="api_batches_by_division"),
 
     # Resource Management: Classrooms
     path("resources/classrooms/", ClassroomListView.as_view(), name="classrooms"),
@@ -135,11 +132,9 @@ urlpatterns = [
     path("academic/divisions/create/", AcademicDivisionCreateView.as_view(), name="academic_division_create"),
     path("academic/divisions/<uuid:id>/edit/", AcademicDivisionEditView.as_view(), name="academic_division_edit"),
 
-    path("academic/batches/", AcademicBatchListView.as_view(), name="academic_batches"),
-    path("academic/batches/create/", AcademicBatchCreateView.as_view(), name="academic_batch_create"),
-    path("academic/batches/<uuid:id>/edit/", AcademicBatchEditView.as_view(), name="academic_batch_edit"),
 
     path("academic/subjects/", AcademicSubjectListView.as_view(), name="academic_subjects"),
+    path("academic/curriculum-matrix/", CurriculumMatrixView.as_view(), name="curriculum_matrix"),
     path("academic/subjects/bulk/", AcademicSubjectBulkView.as_view(), name="academic_subject_bulk"),
     path("academic/subjects/create/", AcademicSubjectCreateView.as_view(), name="academic_subject_create"),
     path("academic/subjects/<uuid:id>/", AcademicSubjectDetailView.as_view(), name="academic_subject_detail"),
@@ -150,7 +145,6 @@ urlpatterns = [
     path("academic/programs/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="program"), name="academic_program_delete"),
     path("academic/semesters/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="semester"), name="academic_semester_delete"),
     path("academic/divisions/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="division"), name="academic_division_delete"),
-    path("academic/batches/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="batch"), name="academic_batch_delete"),
     path("academic/subjects/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="subject"), name="academic_subject_delete"),
     path("academic/structure/create/", AcademicStructureWizardView.as_view(), name="academic_structure_create"),
     path("api/academic/hierarchy/", AcademicHierarchyApiView.as_view(), name="api_academic_hierarchy"),
@@ -168,6 +162,7 @@ urlpatterns = [
     path("timetables/<uuid:id>/create-draft/", TimetableCreateDraftView.as_view(), name="timetable_create_draft"),
     path("timetables/<uuid:id>/withdraw/", TimetableWithdrawView.as_view(), name="timetable_withdraw"),
     path("timetables/<uuid:id>/delete/", TimetableDeleteView.as_view(), name="timetable_delete"),
+    path("timetables/bulk-delete-older/", TimetableBulkDeleteOlderView.as_view(), name="timetable_bulk_delete_older"),
     path("timetables/<uuid:id>/versions/", TimetableVersionHistoryView.as_view(), name="timetable_versions"),
 
     # Timetable Slot CRUD
