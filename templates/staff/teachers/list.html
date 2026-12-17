@@ -131,7 +131,112 @@
     </div>
 
     <!-- Teacher Table or Empty State -->
-    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+    <div class="space-y-4">
+        {% if department_groups %}
+            {% for grp in department_groups %}
+            <details open class="group rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+                <summary class="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 bg-slate-50/80 border-b border-slate-200/70 cursor-pointer list-none select-none hover:bg-slate-100/70 transition">
+                    <div class="flex items-center gap-2.5">
+                        <svg class="w-4 h-4 text-slate-400 transition-transform duration-150 group-open:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                        <span class="text-sm font-bold text-slate-900">{{ grp.name }}</span>
+                        {% if grp.code != '—' %}
+                        <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 font-mono text-[11px] font-semibold">{{ grp.code }}</span>
+                        {% endif %}
+                    </div>
+                    <div class="flex items-center gap-2 text-xs">
+                        <span class="font-semibold text-slate-700">{{ grp.total_count }} Teacher{{ grp.total_count|pluralize }}</span>
+                        <span class="text-slate-300">·</span>
+                        <span class="text-emerald-700 font-medium">{{ grp.active_count }} Active</span>
+                        {% if grp.inactive_count > 0 %}
+                        <span class="text-slate-300">·</span>
+                        <span class="text-slate-500 font-medium">{{ grp.inactive_count }} Inactive</span>
+                        {% endif %}
+                    </div>
+                </summary>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse">
+                        <thead>
+                            <tr class="bg-slate-50/50 border-b border-slate-200/70 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                                <th class="py-3 px-4 sm:px-6">Teacher</th>
+                                <th class="py-3 px-4">Phone</th>
+                                <th class="py-3 px-4">Status</th>
+                                <th class="py-3 px-4 sm:px-6 text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 text-xs">
+                            {% for t in grp.teachers %}
+                                <tr class="hover:bg-slate-50/60 transition duration-150">
+                                    <td class="py-3 px-4 sm:px-6">
+                                        <div class="flex items-center gap-3">
+                                            <div class="h-8 w-8 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center font-bold text-indigo-700 text-xs flex-shrink-0">
+                                                {% if t.user.first_name %}
+                                                    {{ t.user.first_name|slice:":1"|upper }}{{ t.user.last_name|slice:":1"|upper }}
+                                                {% else %}
+                                                    {{ t.user.username|slice:":2"|upper }}
+                                                {% endif %}
+                                            </div>
+                                            <div class="min-w-0">
+                                                <a href="{% url 'staff:teacher_detail' id=t.id %}" class="font-semibold text-slate-900 hover:text-indigo-600 transition block truncate">
+                                                    {{ t.user.get_full_name|default:t.user.username }}
+                                                </a>
+                                                <span class="text-[11px] text-slate-400 block truncate">{{ t.user.email }}</span>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td class="py-3 px-4 whitespace-nowrap text-slate-600">
+                                        {{ t.user.phone|default:"—" }}
+                                    </td>
+                                    <td class="py-3 px-4 whitespace-nowrap">
+                                        {% if t.status == 'ACTIVE' %}
+                                            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+                                                ACTIVE
+                                            </span>
+                                        {% else %}
+                                            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
+                                                <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span>
+                                                INACTIVE
+                                            </span>
+                                        {% endif %}
+                                    </td>
+                                    <td class="py-3 px-4 sm:px-6 whitespace-nowrap text-right">
+                                        <div class="inline-flex items-center gap-1.5">
+                                            <a href="{% url 'staff:teacher_detail' id=t.id %}" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition" title="View details">
+                                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                            </a>
+                                            <a href="{% url 'staff:teacher_edit' id=t.id %}" class="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition" title="Edit faculty">
+                                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                            </a>
+                                            <form id="toggle_teacher_{{ t.id }}" method="post" action="{% url 'staff:teacher_toggle_status' id=t.id %}" class="inline">
+                                                {% csrf_token %}
+                                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                                {% if t.status == 'ACTIVE' %}
+                                                    <button type="button" onclick="openGlobalConfirmModal('toggle_teacher_{{ t.id }}', 'Deactivate Teacher?', 'Are you sure you want to deactivate this teacher?', 'Deactivate', 'bg-rose-600 hover:bg-rose-700')" class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer" title="Deactivate teacher">
+                                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="15" y1="9" x2="9" y2="15"></line><line x1="9" y1="9" x2="15" y2="15"></line></svg>
+                                                    </button>
+                                                {% else %}
+                                                    <button type="submit" class="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 transition cursor-pointer" title="Activate teacher">
+                                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                                                    </button>
+                                                {% endif %}
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            {% endfor %}
+        {% else %}
+            <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+                <div class="p-10 text-center text-xs text-slate-500">No teachers found matching the current filters.</div>
+            </div>
+        {% endif %}
+    </div>
+    {% if False %}
+    <div class="hidden">
         {% if teachers %}
             <div class="overflow-x-auto">
                 <table class="w-full text-left border-collapse">
@@ -356,5 +461,6 @@
             </div>
         {% endif %}
     </div>
+    {% endif %}
 </div>
 {% endblock %}
