@@ -11,7 +11,6 @@ from .models import (
     FCMDevice,
     Laboratory,
     MarksAuditLog,
-    PracticalBatch,
     Program,
     Semester,
     SlotReschedule,
@@ -257,61 +256,6 @@ class DivisionSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class PracticalBatchSerializer(serializers.ModelSerializer):
-    """
-    Serializer for PracticalBatch model.
-    """
-
-    division_name = serializers.CharField(
-        source="division.name", read_only=True
-    )
-    semester_number = serializers.IntegerField(
-        source="division.semester.number", read_only=True
-    )
-
-    class Meta:
-        model = PracticalBatch
-        fields = [
-            "id",
-            "division",
-            "division_name",
-            "semester_number",
-            "name",
-            "capacity",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = [
-            "id",
-            "division_name",
-            "semester_number",
-            "created_at",
-            "updated_at",
-        ]
-
-    def validate_name(self, value):
-        return validate_non_empty_name(value, "Batch name")
-
-    def validate_capacity(self, value):
-        if value <= 0:
-            raise serializers.ValidationError("Capacity must be a positive integer greater than 0.")
-        return value
-
-    def validate(self, attrs):
-        division = attrs.get("division") or (self.instance.division if self.instance else None)
-        name = attrs.get("name") or (self.instance.name if self.instance else None)
-
-        if division and name:
-            cleaned_name = normalize_string(name)
-            qs = PracticalBatch.objects.filter(division=division, name__iexact=cleaned_name)
-            if self.instance:
-                qs = qs.exclude(pk=self.instance.pk)
-            if qs.exists():
-                raise serializers.ValidationError(
-                    "A practical batch with this name already exists in this division."
-                )
-
-        return attrs
 
 
 class SubjectSerializer(serializers.ModelSerializer):

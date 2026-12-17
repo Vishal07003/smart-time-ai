@@ -23,7 +23,6 @@ from .models import (
     Laboratory,
     MarksAuditLog,
     Notification,
-    PracticalBatch,
     Program,
     Semester,
     SlotReschedule,
@@ -58,7 +57,6 @@ from .serializers import (
     MarksAuditLogSerializer,
     StudentMarkSerializer,
     NotificationSerializer,
-    PracticalBatchSerializer,
     ProgramSerializer,
     RescheduleConfirmRequestSerializer,
     SemesterSerializer,
@@ -170,30 +168,6 @@ class DivisionViewSet(viewsets.ModelViewSet):
         semester_id = self.request.query_params.get("semester")
         if semester_id:
             queryset = queryset.filter(semester_id=semester_id)
-        return queryset
-
-
-class PracticalBatchViewSet(viewsets.ModelViewSet):
-    """
-    CRUD ViewSet for PracticalBatch model.
-    - Supports filtering by `?division={id}`
-    """
-
-    queryset = PracticalBatch.objects.select_related(
-        "division", "division__semester"
-    ).all()
-    serializer_class = PracticalBatchSerializer
-    permission_classes = [IsStaffOrReadOnlyAcademic]
-    filter_backends = [SearchFilter, OrderingFilter]
-    search_fields = ["name", "division__name"]
-    ordering_fields = ["name", "capacity", "created_at"]
-    ordering = ["name"]
-
-    def get_queryset(self):
-        queryset = super().get_queryset()
-        division_id = self.request.query_params.get("division")
-        if division_id:
-            queryset = queryset.filter(division_id=division_id)
         return queryset
 
 

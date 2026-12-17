@@ -249,58 +249,6 @@ class Division(models.Model):
         super().save(*args, **kwargs)
 
 
-class PracticalBatch(models.Model):
-    """
-    Practical/Lab Batch within a Division (e.g. Batch B1, Batch B2).
-    """
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    division = models.ForeignKey(
-        Division,
-        on_delete=models.CASCADE,
-        related_name="batches",
-        help_text="Parent division for this practical batch",
-    )
-    name = models.CharField(
-        max_length=30,
-        help_text="Batch name (e.g., B1, B2, Batch-A)",
-    )
-    capacity = models.PositiveIntegerField(
-        default=20,
-        validators=[MinValueValidator(1)],
-        help_text="Maximum student capacity for this practical batch (must be > 0)",
-    )
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["name"]
-        verbose_name = "Practical Batch"
-        verbose_name_plural = "Practical Batches"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["division", "name"],
-                name="unique_division_batch_name",
-            ),
-        ]
-
-    def __str__(self):
-        return f"{self.division} - {self.name}"
-
-    def clean(self):
-        super().clean()
-        if self.name:
-            self.name = validate_non_empty_name(self.name, "Batch name")
-        if self.capacity is not None and self.capacity <= 0:
-            raise ValidationError({"capacity": "Capacity must be a positive integer."})
-
-    def save(self, *args, **kwargs):
-        if self.name:
-            self.name = normalize_string(self.name)
-        super().save(*args, **kwargs)
-
-
 class Subject(models.Model):
     """
     Curricular Subject / Course tied to a Program.
@@ -956,14 +904,6 @@ class TimetableSlot(models.Model):
         related_name="timetable_slots",
         help_text="Class division",
     )
-    batch = models.ForeignKey(
-        "academics.PracticalBatch",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="timetable_slots",
-        help_text="Practical/Lab batch (if practical or batch-specific)",
-    )
     subject = models.ForeignKey(
         "academics.Subject",
         on_delete=models.CASCADE,
@@ -1058,13 +998,6 @@ class TimetableSlot(models.Model):
                     {"division": "Selected division does not belong to the timetable's semester."}
                 )
 
-        # Batch validation: batch must belong to division
-        if self.batch_id and self.division_id:
-            if self.batch.division_id != self.division_id:
-                raise ValidationError(
-                    {"batch": "Selected batch does not belong to the specified division."}
-                )
-
         # Practical vs Lecture resource validation
         if self.session_type == self.SessionType.PRACTICAL:
             if not self.laboratory_id and not self.classroom_id:
@@ -1093,7 +1026,6 @@ class TimetableConflict(models.Model):
         CLASSROOM_CLASH = "CLASSROOM_CLASH", "Classroom Clash"
         LAB_CLASH = "LAB_CLASH", "Laboratory Clash"
         DIVISION_CLASH = "DIVISION_CLASH", "Division Clash"
-        BATCH_CLASH = "BATCH_CLASH", "Batch Clash"
 
     class Severity(models.TextChoices):
         HIGH = "HIGH", "High"

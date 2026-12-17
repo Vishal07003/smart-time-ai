@@ -13,7 +13,6 @@ from .views import (
     FCMDeviceUnregisterView,
     LaboratoryViewSet,
     NotificationViewSet,
-    PracticalBatchViewSet,
     ProgramViewSet,
     ReschedulingConfirmView,
     ReschedulingSuggestionsView,
@@ -44,8 +43,6 @@ router.register("departments", DepartmentViewSet, basename="department")
 router.register("programs", ProgramViewSet, basename="program")
 router.register("semesters", SemesterViewSet, basename="semester")
 router.register("divisions", DivisionViewSet, basename="division")
-router.register("batches", PracticalBatchViewSet, basename="batch")
-router.register("practical-batches", PracticalBatchViewSet, basename="practical-batch")
 router.register("subjects", SubjectViewSet, basename="subject")
 router.register("teacher-subjects", TeacherSubjectViewSet, basename="teacher-subject")
 router.register("teacher-availability", TeacherAvailabilityViewSet, basename="teacher-availability")
