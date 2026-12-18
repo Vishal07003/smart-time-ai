@@ -143,7 +143,7 @@
                     <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
                     <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
                 </svg>
-                Academic Program &amp; Batch Assignment
+                Academic Program &amp; Division Assignment
             </h3>
         </div>
 
@@ -162,20 +162,6 @@
                     Division {{ student.division.name }}
                 </p>
                 <span class="text-[10px] text-slate-500">Capacity: {{ student.division.capacity }} students</span>
-            </div>
-
-            <div class="p-3.5 rounded-xl bg-slate-50/70 border border-slate-100">
-                <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Practical Batch</span>
-                <p class="text-xs font-bold text-slate-800 mt-1">
-                    {% if student.batch %}
-                        {{ student.batch.name }}
-                    {% else %}
-                        <span class="text-slate-400 font-normal">Unassigned</span>
-                    {% endif %}
-                </p>
-                {% if student.batch %}
-                    <span class="text-[10px] text-slate-500">Batch Capacity: {{ student.batch.capacity }}</span>
-                {% endif %}
             </div>
 
             <div class="p-3.5 rounded-xl bg-slate-50/70 border border-slate-100">
