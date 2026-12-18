@@ -9,7 +9,6 @@ from academics.models import (
     Department,
     Division,
     Laboratory,
-    PracticalBatch,
     Program,
     ProgramScheduleConfig,
     Semester,
@@ -235,7 +234,6 @@ class StaffLoginForm(forms.Form):
                 user=user,
                 employee_code=data["employee_code"],
                 department=data["department"],
-                designation=data["designation"],
                 joining_date=data.get("joining_date"),
                 max_periods_per_day=data.get("max_periods_per_day"),
                 max_periods_per_week=data.get("max_periods_per_week"),
@@ -471,17 +469,6 @@ class TeacherCreateForm(forms.Form):
             }
         ),
     )
-    designation = forms.CharField(
-        label="Designation",
-        max_length=100,
-        required=True,
-        widget=forms.TextInput(
-            attrs={
-                "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400",
-                "placeholder": "e.g. Assistant Professor",
-            }
-        ),
-    )
     joining_date = forms.DateField(
         label="Joining Date (Optional)",
         required=False,
@@ -570,13 +557,6 @@ class TeacherCreateForm(forms.Form):
         validate_indian_phone(cleaned)
         return cleaned
 
-    def clean_designation(self):
-        val = self.cleaned_data.get("designation", "")
-        cleaned = val.strip()
-        if not cleaned:
-            raise forms.ValidationError("Designation is required.")
-        return cleaned
-
     def clean(self):
         cleaned_data = super().clean()
         password = cleaned_data.get("password")
@@ -612,7 +592,6 @@ class TeacherCreateForm(forms.Form):
                 user=user,
                 employee_code=data["employee_code"],
                 department=data["department"],
-                designation=data["designation"],
                 joining_date=data.get("joining_date"),
                 max_periods_per_day=data.get("max_periods_per_day"),
                 max_periods_per_week=data.get("max_periods_per_week"),
@@ -811,17 +790,6 @@ class TeacherEditForm(forms.Form):
             }
         ),
     )
-    designation = forms.CharField(
-        label="Designation",
-        max_length=100,
-        required=True,
-        widget=forms.TextInput(
-            attrs={
-                "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400",
-                "placeholder": "e.g. Assistant Professor",
-            }
-        ),
-    )
     joining_date = forms.DateField(
         label="Joining Date (Optional)",
         required=False,
@@ -873,7 +841,6 @@ class TeacherEditForm(forms.Form):
                 "phone": self.user.phone,
                 "employee_code": self.teacher.employee_code,
                 "department": self.teacher.department_id,
-                "designation": self.teacher.designation,
                 "joining_date": self.teacher.joining_date,
                 "max_periods_per_day": self.teacher.max_periods_per_day,
                 "max_periods_per_week": self.teacher.max_periods_per_week,
@@ -909,7 +876,6 @@ class TeacherEditForm(forms.Form):
             user.save()
 
             self.teacher.department = data["department"]
-            self.teacher.designation = data["designation"]
             self.teacher.joining_date = data.get("joining_date")
             self.teacher.max_periods_per_day = data.get("max_periods_per_day")
             self.teacher.max_periods_per_week = data.get("max_periods_per_week")
@@ -941,14 +907,7 @@ class TeacherEditForm(forms.Form):
         validate_indian_phone(cleaned)
         return cleaned
 
-    def clean_designation(self):
-        val = self.cleaned_data.get("designation", "")
-        cleaned = val.strip()
-        if not cleaned:
-            raise forms.ValidationError("Designation is required.")
-        return cleaned
-
-from academics.models import Division, PracticalBatch
+from academics.models import Division
 from accounts.models import StudentProfile
 from .utils import generate_next_student_code
 
@@ -1056,15 +1015,6 @@ class StudentCreateForm(forms.Form):
         queryset=Division.objects.all().order_by("name"),
         required=True,
         empty_label="Select Division",
-        widget=forms.Select(
-            attrs={"class": _SELECT_CLASS}
-        ),
-    )
-    batch = forms.ModelChoiceField(
-        label="Practical Batch",
-        queryset=PracticalBatch.objects.all().order_by("name"),
-        required=False,
-        empty_label="Select Batch (Optional)",
         widget=forms.Select(
             attrs={"class": _SELECT_CLASS}
         ),
@@ -1201,15 +1151,6 @@ class StudentCreateForm(forms.Form):
                 self.add_error(
                     "roll_number",
                     "A student with this roll number already exists in this division.",
-                )
-
-        # Validate batch belongs to division
-        batch = cleaned_data.get("batch")
-        if batch and division:
-            if batch.division_id != division.id:
-                self.add_error(
-                    "batch",
-                    "The selected practical batch does not belong to the selected division.",
                 )
 
         return cleaned_data
@@ -1403,15 +1344,6 @@ class StudentEditForm(forms.Form):
             attrs={"class": _SELECT_CLASS}
         ),
     )
-    batch = forms.ModelChoiceField(
-        label="Practical Batch",
-        queryset=PracticalBatch.objects.all().order_by("name"),
-        required=False,
-        empty_label="Select Batch (Optional)",
-        widget=forms.Select(
-            attrs={"class": _SELECT_CLASS}
-        ),
-    )
     roll_number = forms.CharField(
         label="Roll Number",
         max_length=30,
@@ -1460,7 +1392,6 @@ class StudentEditForm(forms.Form):
                 "phone": self.user.phone,
                 "student_code": self.student.student_code,
                 "division": self.student.division_id,
-                "batch": self.student.batch_id,
                 "roll_number": self.student.roll_number,
                 "admission_year": self.student.admission_year,
                 "status": self.student.status,
@@ -1541,15 +1472,6 @@ class StudentEditForm(forms.Form):
                 self.add_error(
                     "roll_number",
                     "A student with this roll number already exists in this division.",
-                )
-
-        # Validate batch belongs to division
-        batch = cleaned_data.get("batch")
-        if batch and division:
-            if batch.division_id != division.id:
-                self.add_error(
-                    "batch",
-                    "The selected practical batch does not belong to the selected division.",
                 )
 
         return cleaned_data
@@ -2154,68 +2076,6 @@ class ProgramScheduleConfigForm(forms.Form):
         cfg.program = program
         cfg.save()
         return cfg
-
-
-class PracticalBatchForm(forms.ModelForm):
-    """
-    Form for creating and editing Practical / Lab Batches.
-    """
-
-    class Meta:
-        model = PracticalBatch
-        fields = ["division", "name", "capacity"]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400"
-        select_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
-
-        self.fields["division"].queryset = Division.objects.select_related("semester", "semester__program").all().order_by("semester__program__name", "name")
-        self.fields["division"].widget.attrs.update({"class": select_classes})
-        self.fields["division"].empty_label = "Select division..."
-
-        self.fields["name"].widget = forms.TextInput(
-            attrs={
-                "class": input_classes,
-                "placeholder": "e.g. P1, P2, Batch-A",
-            }
-        )
-        self.fields["capacity"].widget = forms.NumberInput(
-            attrs={
-                "class": input_classes,
-                "min": 1,
-                "placeholder": "20",
-            }
-        )
-
-    def clean_name(self):
-        name = self.cleaned_data.get("name", "").strip().upper()
-        if not name:
-            raise forms.ValidationError("Batch name is required.")
-        return name
-
-    def clean_capacity(self):
-        cap = self.cleaned_data.get("capacity")
-        if cap is None or cap <= 0:
-            raise forms.ValidationError("Capacity must be a positive integer greater than 0.")
-        return cap
-
-    def clean(self):
-        from academics.models import PracticalBatch
-        cleaned_data = super().clean()
-        division = cleaned_data.get("division")
-        name = cleaned_data.get("name")
-
-        if division and name:
-            qs = PracticalBatch.objects.filter(division=division, name__iexact=name)
-            if self.instance and self.instance.pk:
-                qs = qs.exclude(pk=self.instance.pk)
-            if qs.exists():
-                self.add_error("name", "A batch with this name already exists in this division.")
-
-        return cleaned_data
-
 
 
 class ProgramScheduleConfigForm(forms.Form):
@@ -3654,10 +3514,21 @@ class TimetableGenerateForm(forms.Form):
     def clean_lunch_break_end(self):
         return self._clean_time_str("lunch_break_end")
 
+    def clean(self):
+        cleaned_data = super().clean()
+        semester = cleaned_data.get("semester")
+        division = cleaned_data.get("division")
+        academic_year = (cleaned_data.get("academic_year") or "").strip()
+        if division and semester and division.semester_id != semester.id:
+            self.add_error("division", "Selected division does not belong to the chosen semester.")
+        elif division and academic_year and division.semester.academic_year != academic_year:
+            self.add_error("division", "Selected division does not belong to the chosen academic year.")
+        return cleaned_data
+
     # Preferences & Optimization toggles
     prefer_practicals_period = forms.ChoiceField(
         choices=PRACTICAL_PERIOD_CHOICES,
-        initial="AFTERNOON",
+        initial="MORNING",
         widget=forms.Select(
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}
         ),
@@ -3856,7 +3727,6 @@ class TimetableSlotForm(forms.ModelForm):
         model = TimetableSlot
         fields = [
             "division",
-            "batch",
             "subject",
             "teacher",
             "classroom",
@@ -3875,7 +3745,7 @@ class TimetableSlotForm(forms.ModelForm):
         select_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
 
-        for field_name in ["division", "batch", "subject", "teacher", "classroom", "laboratory", "day", "session_type", "status"]:
+        for field_name in ["division", "subject", "teacher", "classroom", "laboratory", "day", "session_type", "status"]:
             if field_name in self.fields:
                 self.fields[field_name].widget.attrs.update({"class": select_classes})
 
@@ -3888,20 +3758,16 @@ class TimetableSlotForm(forms.ModelForm):
             required=self.fields["end_time"].required,
         )
 
-        self.fields["batch"].required = False
         self.fields["classroom"].required = False
         self.fields["laboratory"].required = False
 
         if self.timetable:
             # Scope division to timetable semester
             self.fields["division"].queryset = Division.objects.filter(semester=self.timetable.semester).order_by("name")
-            # Scope batches
-            self.fields["batch"].queryset = PracticalBatch.objects.filter(division__semester=self.timetable.semester).select_related("division").order_by("division__name", "name")
             # Scope subjects to program
             self.fields["subject"].queryset = Subject.objects.filter(program=self.timetable.semester.program).order_by("name")
         else:
             self.fields["division"].queryset = Division.objects.select_related("semester").all()
-            self.fields["batch"].queryset = PracticalBatch.objects.select_related("division").all()
             self.fields["subject"].queryset = Subject.objects.select_related("program").all()
 
         self.fields["teacher"].queryset = TeacherProfile.objects.select_related("user", "department").filter(user__is_active=True).order_by("user__first_name", "user__last_name")
@@ -3916,16 +3782,12 @@ class TimetableSlotForm(forms.ModelForm):
         classroom = cleaned_data.get("classroom")
         laboratory = cleaned_data.get("laboratory")
         division = cleaned_data.get("division")
-        batch = cleaned_data.get("batch")
 
         if start_time and end_time and start_time >= end_time:
             self.add_error("end_time", "End time must be strictly after start time.")
 
         if self.timetable and division and division.semester_id != self.timetable.semester_id:
             self.add_error("division", "Selected division does not belong to the timetable's semester.")
-
-        if batch and division and batch.division_id != division.id:
-            self.add_error("batch", "Selected batch does not belong to the selected division.")
 
         if session_type == TimetableSlot.SessionType.PRACTICAL:
             if not laboratory and not classroom:
