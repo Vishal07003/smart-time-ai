@@ -12,8 +12,7 @@ def check_academic_dependencies(obj):
         "Department": [("programs", "program(s)"), ("teachers", "teacher(s)")],
         "Program": [("semesters", "semester(s)"), ("subjects", "subject(s)")],
         "Semester": [("divisions", "division(s)"), ("timetables", "timetable(s)"), ("examinations", "examination(s)")],
-        "Division": [("batches", "practical batch(es)"), ("students", "student(s)"), ("timetable_slots", "timetable slot(s)"), ("teacher_subjects", "teacher assignment(s)")],
-        "PracticalBatch": [("students", "student(s)"), ("timetable_slots", "timetable slot(s)")],
+        "Division": [("students", "student(s)"), ("timetable_slots", "timetable slot(s)"), ("teacher_subjects", "teacher assignment(s)")],
         "Subject": [("timetable_slots", "timetable slot(s)"), ("teacher_subjects", "teacher assignment(s)"), ("exam_schedules", "exam schedule(s)"), ("student_marks", "student mark(s)")],
     }
 

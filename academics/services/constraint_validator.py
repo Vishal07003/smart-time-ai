@@ -20,7 +20,6 @@ from academics.models import (
     Classroom,
     Division,
     Laboratory,
-    PracticalBatch,
     Semester,
     Subject,
 )
@@ -184,13 +183,6 @@ class ConstraintValidatorService:
             errors=errors,
         )
 
-        batch_id, batch_obj = self._resolve_batch(
-            raw_id=raw_data.get("batch_id") or raw_data.get("practical_batch_id"),
-            raw_query=raw_data.get("batch") or raw_data.get("practical_batch"),
-            division=division_obj,
-            errors=errors,
-        )
-
         # 8. Type-specific requirement checks
         self._validate_type_requirements(
             c_type=c_type,
@@ -220,8 +212,6 @@ class ConstraintValidatorService:
             canonical["subject_id"] = subject_id
         if division_id:
             canonical["division_id"] = division_id
-        if batch_id:
-            canonical["batch_id"] = batch_id
         if day:
             canonical["day"] = day
         if start_time:
@@ -553,94 +543,6 @@ class ConstraintValidatorService:
                 field="division",
                 code=ValidationErrorCode.NOT_FOUND.value,
                 message=f"Division '{identifier_str}' was not found.",
-            )
-        )
-        return None, None
-
-    def _resolve_batch(
-        self,
-        raw_id: Optional[str],
-        raw_query: Optional[str],
-        division: Optional[Division],
-        errors: List[ValidationErrorDetail],
-    ) -> Tuple[Optional[str], Optional[PracticalBatch]]:
-        identifier = raw_id or raw_query
-        if not identifier:
-            return None, None
-
-        identifier_str = str(identifier).strip()
-
-        # 1. UUID lookup
-        if self._is_valid_uuid(identifier_str):
-            try:
-                batch = PracticalBatch.objects.select_related("division").get(id=identifier_str)
-                if division and batch.division_id != division.id:
-                    errors.append(
-                        ValidationErrorDetail(
-                            field="batch",
-                            code=ValidationErrorCode.RELATIONSHIP_MISMATCH.value,
-                            message=f"Batch '{batch.name}' does not belong to division '{division.name}'.",
-                        )
-                    )
-                    return None, None
-                return str(batch.id), batch
-            except PracticalBatch.DoesNotExist:
-                errors.append(
-                    ValidationErrorDetail(
-                        field="batch",
-                        code=ValidationErrorCode.NOT_FOUND.value,
-                        message=f"Batch with ID '{identifier_str}' was not found.",
-                    )
-                )
-                return None, None
-
-        # Clean common prefixes e.g. "Batch B1" -> "B1"
-        clean_name = re.sub(r"^(?:batch[- ]*)", "", identifier_str, flags=re.IGNORECASE).strip()
-
-        qs = PracticalBatch.objects.select_related("division")
-        if division:
-            qs = qs.filter(division=division)
-
-        matches = list(qs.filter(Q(name__iexact=identifier_str) | Q(name__iexact=clean_name)).distinct())
-        if len(matches) == 1:
-            matched = matches[0]
-            if division and matched.division_id != division.id:
-                errors.append(
-                    ValidationErrorDetail(
-                        field="batch",
-                        code=ValidationErrorCode.RELATIONSHIP_MISMATCH.value,
-                        message=f"Batch '{matched.name}' does not belong to division '{division.name}'.",
-                    )
-                )
-                return None, None
-            return str(matched.id), matched
-        elif len(matches) > 1:
-            errors.append(
-                ValidationErrorDetail(
-                    field="batch",
-                    code=ValidationErrorCode.AMBIGUOUS.value,
-                    message=f"Multiple batches matched '{identifier_str}'.",
-                )
-            )
-            return None, None
-
-        # Check if the batch exists in any other division to give a clear relationship error
-        other_division_batches = list(PracticalBatch.objects.filter(Q(name__iexact=identifier_str) | Q(name__iexact=clean_name)))
-        if division and other_division_batches:
-            errors.append(
-                ValidationErrorDetail(
-                    field="batch",
-                    code=ValidationErrorCode.RELATIONSHIP_MISMATCH.value,
-                    message=f"Batch '{identifier_str}' does not belong to division '{division.name}'.",
-                )
-            )
-            return None, None
-
-        errors.append(
-            ValidationErrorDetail(
-                field="batch",
-                code=ValidationErrorCode.NOT_FOUND.value,
-                message=f"Batch '{identifier_str}' was not found.",
             )
         )
         return None, None

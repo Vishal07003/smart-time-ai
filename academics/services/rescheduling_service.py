@@ -333,7 +333,6 @@ class ReschedulingSuggestionService:
                 "timetable__semester",
                 "subject",
                 "division",
-                "batch",
                 "teacher",
                 "teacher__user",
                 "classroom",
@@ -350,7 +349,6 @@ class ReschedulingSuggestionService:
         absent_teacher = slot.teacher
         subject = slot.subject
         division = slot.division
-        batch = slot.batch
         session_type = slot.session_type
         orig_classroom = slot.classroom
         orig_laboratory = slot.laboratory
@@ -658,7 +656,6 @@ class ReschedulingSuggestionService:
                 "timetable__semester",
                 "subject",
                 "division",
-                "batch",
                 "teacher",
                 "classroom",
                 "laboratory",
@@ -737,16 +734,16 @@ class ReschedulingSuggestionService:
                 {"teacher": "Teacher is unavailable, on approved leave, or has a timetable clash at this time."}
             )
 
-        # Check Division & Batch availability
-        if not cls.is_division_available_at(slot.division, slot.batch, day, start_t, end_t, exclude_slot_id=slot.id):
+        # Check Division availability
+        if not cls.is_division_available_at(slot.division, None, day, start_t, end_t, exclude_slot_id=slot.id):
             raise ValidationError(
-                {"division": "Division or batch already has another class scheduled at this time."}
+                {"division": "Division already has another class scheduled at this time."}
             )
 
         # Fetch and validate Room
         new_classroom = None
         new_laboratory = None
-        required_capacity = cls.resolve_required_capacity(slot.division, slot.batch) or 30
+        required_capacity = cls.resolve_required_capacity(slot.division, None) or 30
 
         if slot.session_type == TimetableSlot.SessionType.PRACTICAL:
             lab_target = laboratory_id or (slot.laboratory_id if slot.laboratory else None)
@@ -800,7 +797,6 @@ class ReschedulingSuggestionService:
                 new_slot = TimetableSlot.objects.create(
                     timetable=new_timetable,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=new_teacher,
                     classroom=new_classroom,
@@ -817,7 +813,6 @@ class ReschedulingSuggestionService:
                 copied_slot = TimetableSlot.objects.create(
                     timetable=new_timetable,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -888,8 +883,6 @@ class ReschedulingSuggestionService:
                 status=StudentProfile.Status.ACTIVE,
                 user__is_active=True,
             ).select_related("user")
-            if slot.batch_id:
-                students_qs = students_qs.filter(batch_id=slot.batch_id)
             student_notifs = [
                 Notification(
                     recipient=sp.user,

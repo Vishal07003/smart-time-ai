@@ -28,7 +28,6 @@ class ConflictDetectionService:
             .exclude(status=TimetableSlot.Status.CANCELLED)
             .select_related(
                 "division",
-                "batch",
                 "subject",
                 "teacher",
                 "teacher__user",
@@ -133,46 +132,22 @@ class ConflictDetectionService:
                         )
 
                 # 4. DIVISION_CLASH
-                # Occurs if same division and either slot is full-division (batch is None) or both are full-division
+                # Occurs if same division is scheduled in multiple overlapping slots
                 if s1.division_id == s2.division_id:
-                    if s1.batch_id is None or s2.batch_id is None:
-                        key = (TimetableConflict.ConflictType.DIVISION_CLASH, pair_key)
-                        if key not in seen_pairs:
-                            seen_pairs.add(key)
-                            desc = (
-                                f"Division Clash: Division {slot_a.division.name} has overlapping sessions "
-                                f"('{slot_a.subject.code}' and '{slot_b.subject.code}') on {slot_a.day} "
-                                f"between {overlap_start} and {overlap_end}."
-                            )
-                            detected_conflict_instances.append(
-                                TimetableConflict(
-                                    timetable=self.timetable,
-                                    slot=slot_a,
-                                    conflicting_slot=slot_b,
-                                    conflict_type=TimetableConflict.ConflictType.DIVISION_CLASH,
-                                    severity=TimetableConflict.Severity.HIGH,
-                                    description=desc,
-                                    status=TimetableConflict.Status.DETECTED,
-                                )
-                            )
-
-                # 5. BATCH_CLASH
-                # Occurs if same batch is scheduled in multiple overlapping slots
-                if s1.batch_id and s2.batch_id and s1.batch_id == s2.batch_id:
-                    key = (TimetableConflict.ConflictType.BATCH_CLASH, pair_key)
+                    key = (TimetableConflict.ConflictType.DIVISION_CLASH, pair_key)
                     if key not in seen_pairs:
                         seen_pairs.add(key)
                         desc = (
-                            f"Batch Clash: Batch {slot_a.batch.name} in Division {slot_a.division.name} "
-                            f"has overlapping sessions ('{slot_a.subject.code}' and '{slot_b.subject.code}') "
-                            f"on {slot_a.day} between {overlap_start} and {overlap_end}."
+                            f"Division Clash: Division {slot_a.division.name} has overlapping sessions "
+                            f"('{slot_a.subject.code}' and '{slot_b.subject.code}') on {slot_a.day} "
+                            f"between {overlap_start} and {overlap_end}."
                         )
                         detected_conflict_instances.append(
                             TimetableConflict(
                                 timetable=self.timetable,
                                 slot=slot_a,
                                 conflicting_slot=slot_b,
-                                conflict_type=TimetableConflict.ConflictType.BATCH_CLASH,
+                                conflict_type=TimetableConflict.ConflictType.DIVISION_CLASH,
                                 severity=TimetableConflict.Severity.HIGH,
                                 description=desc,
                                 status=TimetableConflict.Status.DETECTED,
