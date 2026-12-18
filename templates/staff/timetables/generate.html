@@ -247,12 +247,8 @@
 
             <!-- SECTION 3: Scheduling Preferences -->
             <div class="space-y-4">
-            <details class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-4">
-                <summary class="cursor-pointer text-xs font-bold text-slate-700 select-none flex items-center justify-between">
-                    <span>Advanced Preferences (Optional)</span>
-                    <span class="text-[11px] font-normal text-slate-400">Click to expand</span>
-                </summary>
-                <div class="pt-3 space-y-6">
+            <div class="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-4">
+                <div class="space-y-6">
                 <div class="flex items-center gap-2 pb-2 border-b border-slate-100">
                     <span class="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700 text-xs font-bold">3</span>
                     <h3 class="text-sm font-bold text-slate-800 tracking-tight">Preferences & Optimization Weights</h3>
@@ -319,7 +315,7 @@
                 </div>
             </div>
             </div>
-            </details>
+            </div>
 
             {% if ai_summary_bullets %}
                 <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5">
@@ -520,6 +516,44 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     });
 });
+</script>
+<script>
+(function() {
+    var divisionMap = JSON.parse('{{ division_map_json|default:"{}"|escapejs }}');
+    var semSelect = document.getElementById('id_semester');
+    var ayInput = document.getElementById('id_academic_year');
+    var divSelect = document.getElementById('id_division');
+
+    function filterDivisions() {
+        if (!semSelect || !divSelect) return;
+        var semId = semSelect.value;
+        var prevVal = divSelect.value;
+        var list = divisionMap[semId] || [];
+
+        divSelect.innerHTML = '';
+        var defaultOpt = document.createElement('option');
+        defaultOpt.value = '';
+        defaultOpt.textContent = list.length ? 'All Divisions in Semester' : 'No divisions configured for this semester';
+        divSelect.appendChild(defaultOpt);
+
+        var stillValid = false;
+        list.forEach(function(d) {
+            var opt = document.createElement('option');
+            opt.value = d.id;
+            opt.textContent = 'Division ' + d.name;
+            if (d.id === prevVal) {
+                opt.selected = true;
+                stillValid = true;
+            }
+            divSelect.appendChild(opt);
+        });
+        if (!stillValid) divSelect.value = '';
+    }
+
+    if (semSelect) semSelect.addEventListener('change', filterDivisions);
+    if (ayInput) ayInput.addEventListener('input', filterDivisions);
+    filterDivisions();
+})();
 </script>
 {% endblock %}
 
