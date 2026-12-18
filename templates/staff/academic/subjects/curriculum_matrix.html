@@ -39,7 +39,7 @@
 
     <!-- Step 2 & 3: Curriculum & Assignment Matrix -->
     {% if selected_sem %}
-    <form method="post" onsubmit="return confirm('Save all division-wise teacher assignments for {{ selected_sem|escapejs }} ({{ current_academic_year|escapejs }})?');">
+    <form id="curriculumMatrixForm" method="post" onsubmit="event.preventDefault(); openGlobalConfirmModal('curriculumMatrixForm', 'Save Curriculum Assignments?', 'Save all division-wise teacher assignments for {{ selected_sem|escapejs }} ({{ current_academic_year|escapejs }})?', 'Save Assignments', 'bg-indigo-600 hover:bg-indigo-700');">
         {% csrf_token %}
         <input type="hidden" name="program_id" value="{{ current_program }}">
         <input type="hidden" name="semester_id" value="{{ selected_sem.id }}">
