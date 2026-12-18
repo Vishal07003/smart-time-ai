@@ -1,3 +1,4 @@
+import imp
 from django.contrib import messages
 from django.contrib.auth import login as auth_login, logout as auth_logout
 from django.core.paginator import Paginator
@@ -9,8 +10,9 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.generic import TemplateView
-
+from django.utils import timezone
 import logging
+import json
 
 from academics.models import (
     Classroom,
@@ -20,7 +22,6 @@ from academics.models import (
     ExamSchedule,
     Laboratory,
     MarksAuditLog,
-    PracticalBatch,
     Program,
     Semester,
     SlotReschedule,
@@ -48,7 +49,6 @@ from .forms import (
     DepartmentForm,
     DivisionForm,
     LaboratoryForm,
-    PracticalBatchForm,
     ProgramForm,
     ProgramScheduleConfigForm,
     SemesterForm,
@@ -199,7 +199,7 @@ class TeacherListView(StaffRequiredMixin, View):
             .order_by("-created_at")
         )
 
-        # Search parameter (name, username, email, employee code)
+        # Search parameter (name, username, email, phone, employee code)
         q = request.GET.get("q", "").strip()
         if q:
             queryset = queryset.filter(
@@ -207,6 +207,7 @@ class TeacherListView(StaffRequiredMixin, View):
                 | Q(user__last_name__icontains=q)
                 | Q(user__username__icontains=q)
                 | Q(user__email__icontains=q)
+                | Q(user__phone__icontains=q)
                 | Q(employee_code__icontains=q)
             )
 
@@ -246,6 +247,38 @@ class TeacherListView(StaffRequiredMixin, View):
         preserved_querystring = query_params.urlencode()
 
         departments = Department.objects.all().order_by("name")
+        all_filtered_teachers = list(queryset)
+        dept_map = {}
+        unassigned_teachers = []
+        for t in all_filtered_teachers:
+            if t.department_id:
+                d_key = str(t.department_id)
+                if d_key not in dept_map:
+                    dept_map[d_key] = {
+                        "id": d_key,
+                        "name": t.department.name,
+                        "code": t.department.code,
+                        "teachers": [],
+                    }
+                dept_map[d_key]["teachers"].append(t)
+            else:
+                unassigned_teachers.append(t)
+
+        department_groups = sorted(dept_map.values(), key=lambda g: g["name"].lower())
+        if unassigned_teachers:
+            department_groups.append(
+                {
+                    "id": "unassigned",
+                    "name": "Unassigned Department",
+                    "code": "—",
+                    "teachers": unassigned_teachers,
+                }
+            )
+        for grp in department_groups:
+            grp["total_count"] = len(grp["teachers"])
+            grp["active_count"] = sum(1 for t in grp["teachers"] if t.status == TeacherProfile.Status.ACTIVE)
+            grp["inactive_count"] = grp["total_count"] - grp["active_count"]
+
         designations = (
             TeacherProfile.objects.exclude(designation="")
             .values_list("designation", flat=True)
@@ -262,6 +295,7 @@ class TeacherListView(StaffRequiredMixin, View):
             "current_status": status,
             "current_designation": designation,
             "departments": departments,
+            "department_groups": department_groups,
             "designations": designations,
             "status_choices": TeacherProfile.Status.choices,
             "total_teachers_count": total_teachers_count,
@@ -277,7 +311,97 @@ class TeacherListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -306,7 +430,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -338,6 +461,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -354,6 +604,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 def _teacher_form_context():
@@ -551,7 +928,97 @@ class TeacherDetailView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -580,7 +1047,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -612,6 +1078,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -628,6 +1221,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class TeacherToggleStatusView(StaffRequiredMixin, View):
@@ -677,7 +1397,7 @@ class StudentListView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         queryset = (
-            StudentProfile.objects.select_related("user", "division", "division__semester", "division__semester__program", "batch")
+            StudentProfile.objects.select_related("user", "division", "division__semester", "division__semester__program")
             .order_by("division__name", "roll_number")
         )
 
@@ -697,11 +1417,6 @@ class StudentListView(StaffRequiredMixin, View):
         div_id = request.GET.get("division", "").strip()
         if div_id:
             queryset = queryset.filter(division_id=div_id)
-
-        # Batch filter
-        batch_id = request.GET.get("batch", "").strip()
-        if batch_id:
-            queryset = queryset.filter(batch_id=batch_id)
 
         # Status filter
         status = request.GET.get("status", "").strip().upper()
@@ -734,9 +1449,6 @@ class StudentListView(StaffRequiredMixin, View):
         preserved_querystring = query_params.urlencode()
 
         divisions = Division.objects.select_related("semester", "semester__program").order_by("name")
-        batches = PracticalBatch.objects.all().order_by("name")
-        if div_id:
-            batches = batches.filter(division_id=div_id)
 
         admission_years = (
             StudentProfile.objects.values_list("admission_year", flat=True)
@@ -750,11 +1462,9 @@ class StudentListView(StaffRequiredMixin, View):
             "paginator": paginator,
             "q": q,
             "current_division": div_id,
-            "current_batch": batch_id,
             "current_status": status,
             "current_admission_year": admission_year,
             "divisions": divisions,
-            "batches": batches,
             "admission_years": admission_years,
             "status_choices": StudentProfile.Status.choices,
             "total_students_count": total_students_count,
@@ -770,7 +1480,97 @@ class StudentListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -799,7 +1599,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -831,6 +1630,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -849,6 +1775,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class StudentCreateView(StaffRequiredMixin, View):
     """
     Handles creating a new Student user account and student profile.
@@ -859,7 +1912,6 @@ class StudentCreateView(StaffRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         form = StudentCreateForm()
         divisions = Division.objects.select_related("semester", "semester__program").order_by("name")
-        batches = PracticalBatch.objects.all().order_by("name")
         return render(
             request,
             self.template_name,
@@ -867,7 +1919,6 @@ class StudentCreateView(StaffRequiredMixin, View):
                 "form": form,
                 "is_edit": False,
                 "divisions": divisions,
-                "batches": batches,
             },
         )
 
@@ -878,7 +1929,6 @@ class StudentCreateView(StaffRequiredMixin, View):
             messages.success(request, "Student created successfully.")
             return redirect("staff:student_detail", id=student.id)
         divisions = Division.objects.select_related("semester", "semester__program").order_by("name")
-        batches = PracticalBatch.objects.all().order_by("name")
         return render(
             request,
             self.template_name,
@@ -886,7 +1936,6 @@ class StudentCreateView(StaffRequiredMixin, View):
                 "form": form,
                 "is_edit": False,
                 "divisions": divisions,
-                "batches": batches,
             },
         )
 
@@ -900,11 +1949,10 @@ class StudentEditView(StaffRequiredMixin, View):
 
     def get(self, request, id, *args, **kwargs):
         student = get_object_or_404(
-            StudentProfile.objects.select_related("user", "division", "batch"), id=id
+            StudentProfile.objects.select_related("user", "division"), id=id
         )
         form = StudentEditForm(student=student)
         divisions = Division.objects.select_related("semester", "semester__program").order_by("name")
-        batches = PracticalBatch.objects.all().order_by("name")
         return render(
             request,
             self.template_name,
@@ -913,13 +1961,12 @@ class StudentEditView(StaffRequiredMixin, View):
                 "student": student,
                 "is_edit": True,
                 "divisions": divisions,
-                "batches": batches,
             },
         )
 
     def post(self, request, id, *args, **kwargs):
         student = get_object_or_404(
-            StudentProfile.objects.select_related("user", "division", "batch"), id=id
+            StudentProfile.objects.select_related("user", "division"), id=id
         )
         form = StudentEditForm(student=student, data=request.POST)
         if form.is_valid():
@@ -927,7 +1974,6 @@ class StudentEditView(StaffRequiredMixin, View):
             messages.success(request, "Student profile updated successfully.")
             return redirect("staff:student_detail", id=student.id)
         divisions = Division.objects.select_related("semester", "semester__program").order_by("name")
-        batches = PracticalBatch.objects.all().order_by("name")
         return render(
             request,
             self.template_name,
@@ -936,7 +1982,6 @@ class StudentEditView(StaffRequiredMixin, View):
                 "student": student,
                 "is_edit": True,
                 "divisions": divisions,
-                "batches": batches,
             },
         )
 
@@ -956,7 +2001,6 @@ class StudentDetailView(StaffRequiredMixin, View):
                 "division",
                 "division__semester",
                 "division__semester__program",
-                "batch",
             ),
             id=id,
         )
@@ -971,7 +2015,97 @@ class StudentDetailView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -1000,7 +2134,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -1032,6 +2165,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -1048,6 +2308,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class StudentToggleStatusView(StaffRequiredMixin, View):
@@ -1085,23 +2472,8 @@ class StudentToggleStatusView(StaffRequiredMixin, View):
         return redirect("staff:student_detail", id=id)
 
 
-class StudentBatchesApiView(StaffRequiredMixin, View):
-    """
-    Returns practical batches for a given division in JSON format
-    for dynamic combobox filtering.
-    """
-
-    def get(self, request, *args, **kwargs):
-        division_id = request.GET.get("division_id")
-        if not division_id:
-            return JsonResponse({"batches": []})
-        batches = PracticalBatch.objects.filter(division_id=division_id).order_by("name")
-        data = [{"id": str(b.id), "name": b.name, "capacity": b.capacity} for b in batches]
-        return JsonResponse({"batches": data})
-
-
 # ==============================================================================
-# ACADEMIC MANAGEMENT VIEWS (Department -> Program -> Semester -> Division -> PracticalBatch)
+# ACADEMIC MANAGEMENT VIEWS (Department -> Program -> Semester -> Division)
 # ==============================================================================
 
 class AcademicDepartmentListView(StaffRequiredMixin, View):
@@ -1148,7 +2520,97 @@ class AcademicDepartmentListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -1177,7 +2639,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -1209,6 +2670,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -1225,6 +2813,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class AcademicDepartmentCreateView(StaffRequiredMixin, View):
@@ -1328,7 +3043,97 @@ class AcademicProgramListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -1357,7 +3162,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -1389,6 +3193,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -1405,6 +3336,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class AcademicProgramCreateView(StaffRequiredMixin, View):
@@ -1479,12 +3537,26 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
         if prog_id:
             queryset = queryset.filter(program_id=prog_id)
 
+        sem_id = request.GET.get("semester", "").strip()
+        if sem_id:
+            queryset = queryset.filter(semesters__id=sem_id).distinct()
+
+        div_id = request.GET.get("division", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip()
+
         acad_year = request.GET.get("academic_year", "").strip()
         if acad_year:
             queryset = queryset.filter(academic_year__iexact=acad_year)
 
         total_semesters_count = Semester.objects.count()
         programs = Program.objects.select_related("department").all().order_by("name")
+        semesters_qs = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters_qs = semesters_qs.filter(program_id=prog_id)
+        divisions_qs = Division.objects.select_related("semester").all().order_by("name")
+        if sem_id:
+            divisions_qs = divisions_qs.filter(semester_id=sem_id)
+        teachers_qs = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
         academic_years = (
             Semester.objects.values_list("academic_year", flat=True)
             .distinct()
@@ -1508,6 +3580,12 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
             "current_program": prog_id,
             "current_academic_year": acad_year,
             "programs": programs,
+            "semesters": semesters_qs,
+            "divisions": divisions_qs,
+            "teachers": teachers_qs,
+            "current_semester": sem_id,
+            "current_division": div_id,
+            "current_academic_year": acad_year,
             "academic_years": academic_years,
             "total_semesters_count": total_semesters_count,
             "preserved_querystring": preserved_querystring,
@@ -1520,7 +3598,97 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -1549,7 +3717,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -1581,6 +3748,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -1597,6 +3891,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class AcademicSemesterCreateView(StaffRequiredMixin, View):
@@ -1655,7 +4076,7 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         queryset = Division.objects.select_related(
             "semester", "semester__program", "semester__program__department"
-        ).prefetch_related("batches").order_by("semester__program__name", "semester__number", "name")
+        ).order_by("semester__program__name", "semester__number", "name")
 
         q = request.GET.get("q", "").strip()
         if q:
@@ -1678,6 +4099,13 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
 
         total_divisions_count = Division.objects.count()
         programs = Program.objects.select_related("department").all().order_by("name")
+        semesters_qs = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters_qs = semesters_qs.filter(program_id=prog_id)
+        divisions_qs = Division.objects.select_related("semester").all().order_by("name")
+        if sem_id:
+            divisions_qs = divisions_qs.filter(semester_id=sem_id)
+        teachers_qs = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
         semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
         if prog_id:
             semesters = semesters.filter(program_id=prog_id)
@@ -1711,7 +4139,97 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -1740,7 +4258,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -1772,6 +4289,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -1788,6 +4432,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class AcademicDivisionCreateView(StaffRequiredMixin, View):
@@ -1836,73 +4607,6 @@ class AcademicDivisionEditView(StaffRequiredMixin, View):
         return render(request, self.template_name, {"form": form, "division": division, "is_edit": True})
 
 
-class AcademicBatchListView(StaffRequiredMixin, View):
-    """
-    Lists all Practical / Lab Batches with division filtering, semester filtering, and search.
-    """
-
-    template_name = "staff/academic/batches/list.html"
-
-    def get(self, request, *args, **kwargs):
-        queryset = PracticalBatch.objects.select_related(
-            "division", "division__semester", "division__semester__program"
-        ).order_by("division__semester__program__name", "division__name", "name")
-
-        q = request.GET.get("q", "").strip()
-        if q:
-            queryset = queryset.filter(
-                Q(name__icontains=q)
-                | Q(division__name__icontains=q)
-                | Q(division__semester__program__name__icontains=q)
-                | Q(division__semester__program__code__icontains=q)
-            )
-
-        prog_id = request.GET.get("program", "").strip()
-        if prog_id:
-            queryset = queryset.filter(division__semester__program_id=prog_id)
-
-        div_id = request.GET.get("division", "").strip()
-        if div_id:
-            queryset = queryset.filter(division_id=div_id)
-
-        total_batches_count = PracticalBatch.objects.count()
-        programs = Program.objects.select_related("department").all().order_by("name")
-        divisions = Division.objects.select_related("semester", "semester__program").all().order_by("name")
-        if prog_id:
-            divisions = divisions.filter(semester__program_id=prog_id)
-
-        paginator = Paginator(queryset, 20)
-        page_number = request.GET.get("page", 1)
-        page_obj = paginator.get_page(page_number)
-
-        query_params = request.GET.copy()
-        if "page" in query_params:
-            query_params.pop("page")
-        preserved_querystring = query_params.urlencode()
-
-        context = {
-            "batches": page_obj,
-            "page_obj": page_obj,
-            "paginator": paginator,
-            "q": q,
-            "current_program": prog_id,
-            "current_division": div_id,
-            "programs": programs,
-            "divisions": divisions,
-            "total_batches_count": total_batches_count,
-            "preserved_querystring": preserved_querystring,
-        }
-        from django.utils.http import url_has_allowed_host_and_scheme
-        next_url = request.GET.get("next", "").strip()
-        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
-            context["back_url"] = next_url
-        else:
-            context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        return render(request, self.template_name, context)
-
-
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
 
@@ -1929,7 +4633,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -1961,6 +4664,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -1979,56 +4809,134 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
-class AcademicBatchCreateView(StaffRequiredMixin, View):
-    """
-    Handles creating a new Practical / Lab Batch.
-    """
-
-    template_name = "staff/academic/batches/form.html"
-
-    def get(self, request, *args, **kwargs):
-        initial = {}
-        div_id = request.GET.get("division")
-        if div_id:
-            initial["division"] = div_id
-        form = PracticalBatchForm(initial=initial)
-        return render(request, self.template_name, {"form": form, "is_edit": False})
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
 
     def post(self, request, *args, **kwargs):
-        form = PracticalBatchForm(data=request.POST)
-        if form.is_valid():
-            batch = form.save()
-            messages.success(request, f"Practical Batch '{batch.name}' for {batch.division} created successfully.")
-            return redirect("staff:academic_batches")
-        return render(request, self.template_name, {"form": form, "is_edit": False})
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
 
 
-class AcademicBatchEditView(StaffRequiredMixin, View):
-    """
-    Handles editing an existing Practical / Lab Batch.
-    """
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
 
-    template_name = "staff/academic/batches/form.html"
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
 
-    def get(self, request, id, *args, **kwargs):
-        batch = get_object_or_404(
-            PracticalBatch.objects.select_related("division", "division__semester", "division__semester__program"),
-            id=id,
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
         )
-        form = PracticalBatchForm(instance=batch)
-        return render(request, self.template_name, {"form": form, "batch": batch, "is_edit": True})
 
-    def post(self, request, id, *args, **kwargs):
-        batch = get_object_or_404(
-            PracticalBatch.objects.select_related("division", "division__semester", "division__semester__program"),
-            id=id,
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
         )
-        form = PracticalBatchForm(instance=batch, data=request.POST)
-        if form.is_valid():
-            batch = form.save()
-            messages.success(request, f"Practical Batch '{batch.name}' for {batch.division} updated successfully.")
-            return redirect("staff:academic_batches")
-        return render(request, self.template_name, {"form": form, "batch": batch, "is_edit": True})
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
+
 
 
 # ==============================================================================
@@ -2041,6 +4949,37 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
     """
 
     template_name = "staff/academic/subjects/list.html"
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        subject_id = request.POST.get("subject_id", "").strip()
+        teacher_id = request.POST.get("teacher_id", "").strip()
+        division_id = request.POST.get("division_id", "").strip() or None
+        academic_year = request.POST.get("academic_year", "").strip() or None
+        next_url = request.POST.get("next", "").strip() or reverse("staff:academic_subjects")
+
+        if not subject_id or not teacher_id:
+            messages.error(request, "Subject and Teacher are required.")
+            return redirect(next_url)
+
+        subject = get_object_or_404(Subject, id=subject_id)
+        teacher = get_object_or_404(TeacherProfile, id=teacher_id)
+        division = get_object_or_404(Division, id=division_id) if division_id else None
+
+        with transaction.atomic():
+            TeacherSubject.objects.update_or_create(
+                subject=subject,
+                division=division,
+                academic_year=academic_year,
+                defaults={"teacher": teacher},
+            )
+        messages.success(
+            request,
+            f"Assigned {teacher.user.get_full_name() or teacher.user.username} to {subject.code}"
+            + (f" ({division.name})" if division else " (Global)"),
+        )
+        return redirect(next_url)
 
     def get(self, request, *args, **kwargs):
         queryset = Subject.objects.select_related(
@@ -2062,6 +5001,13 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
         if prog_id:
             queryset = queryset.filter(program_id=prog_id)
 
+        sem_id = request.GET.get("semester", "").strip()
+        if sem_id:
+            queryset = queryset.filter(semesters__id=sem_id).distinct()
+
+        div_id = request.GET.get("division", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip()
+
         subj_type = request.GET.get("type", "").strip().upper()
         if subj_type in [choice[0] for choice in Subject.Type.choices]:
             queryset = queryset.filter(type=subj_type)
@@ -2078,6 +5024,13 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
         ).distinct().count()
 
         programs = Program.objects.select_related("department").all().order_by("name")
+        semesters_qs = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters_qs = semesters_qs.filter(program_id=prog_id)
+        divisions_qs = Division.objects.select_related("semester").all().order_by("name")
+        if sem_id:
+            divisions_qs = divisions_qs.filter(semester_id=sem_id)
+        teachers_qs = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
 
         paginator = Paginator(queryset, 20)
         page_number = request.GET.get("page", 1)
@@ -2096,6 +5049,12 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             "current_program": prog_id,
             "current_type": subj_type,
             "programs": programs,
+            "semesters": semesters_qs,
+            "divisions": divisions_qs,
+            "teachers": teachers_qs,
+            "current_semester": sem_id,
+            "current_division": div_id,
+            "current_academic_year": acad_year,
             "type_choices": Subject.Type.choices,
             "total_subjects_count": total_subjects_count,
             "lecture_count": lecture_count,
@@ -2111,7 +5070,97 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -2140,7 +5189,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -2172,6 +5220,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -2188,6 +5363,165 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        subject_id = request.POST.get("subject_id", "").strip()
+        teacher_id = request.POST.get("teacher_id", "").strip()
+        division_id = request.POST.get("division_id", "").strip() or None
+        academic_year = request.POST.get("academic_year", "").strip() or None
+        next_url = request.POST.get("next", "").strip() or reverse("staff:academic_subjects")
+
+        if not subject_id or not teacher_id:
+            messages.error(request, "Subject and Teacher are required.")
+            return redirect(next_url)
+
+        subject = get_object_or_404(Subject, id=subject_id)
+        teacher = get_object_or_404(TeacherProfile, id=teacher_id)
+        division = get_object_or_404(Division, id=division_id) if division_id else None
+
+        with transaction.atomic():
+            TeacherSubject.objects.update_or_create(
+                subject=subject,
+                division=division,
+                academic_year=academic_year,
+                defaults={"teacher": teacher},
+            )
+        messages.success(
+            request,
+            f"Assigned {teacher.user.get_full_name() or teacher.user.username} to {subject.code}"
+            + (f" ({division.name})" if division else " (Global)"),
+        )
+        return redirect(next_url)
 
 
 class AcademicSubjectCreateView(StaffRequiredMixin, View):
@@ -2260,7 +5594,7 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
             .order_by("priority", "created_at")
         )
         timetable_slots = (
-            subject.timetable_slots.select_related("timetable", "teacher", "classroom", "division", "batch")
+            subject.timetable_slots.select_related("timetable", "teacher", "classroom", "division")
             .order_by("day", "start_time")[:15]
         )
 
@@ -2277,7 +5611,97 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -2306,7 +5730,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -2338,6 +5761,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -2354,6 +5904,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 
@@ -2374,7 +6051,6 @@ class AcademicSafeDeleteView(StaffRequiredMixin, View):
         "program": (Program, "staff:academic_programs"),
         "semester": (Semester, "staff:academic_semesters"),
         "division": (Division, "staff:academic_divisions"),
-        "batch": (PracticalBatch, "staff:academic_batches"),
         "subject": (Subject, "staff:academic_subjects"),
     }
 
@@ -2396,6 +6072,313 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
     Staff wizard for creating or linking Department -> Program -> Semester -> Division -> PracticalBatch.
     """
 
+    def _handle_curriculum_action(self, payload):
+        from django.db import transaction
+
+        sem_id = payload.get("semester_id")
+        action = payload.get("action")
+        sem = Semester.objects.select_related("program").filter(id=sem_id).first()
+        if not sem:
+            return JsonResponse({"success": False, "error": "Selected semester does not exist."}, status=400)
+
+        try:
+            with transaction.atomic():
+                if action == "add_existing":
+                    subj = Subject.objects.filter(id=payload.get("subject_id"), program=sem.program).first()
+                    if not subj:
+                        return JsonResponse({"success": False, "error": "Subject not found for this program."}, status=400)
+                    sem.subjects.add(subj)
+                elif action == "remove_from_semester":
+                    subj = Subject.objects.filter(id=payload.get("subject_id")).first()
+                    if subj:
+                        sem.subjects.remove(subj)
+                elif action == "create_new":
+                    name = (payload.get("name") or "").strip()
+                    code = (payload.get("code") or "").strip().upper()
+                    if not name or not code:
+                        return JsonResponse({"success": False, "error": "Subject name and code are required."}, status=400)
+                    if Subject.objects.filter(program=sem.program, code__iexact=code).exists():
+                        return JsonResponse({"success": False, "error": f"Subject code '{code}' already exists in this program."}, status=400)
+                    subj = Subject.objects.create(
+                        program=sem.program,
+                        name=name,
+                        code=code,
+                        type=payload.get("subject_type") or Subject.Type.LECTURE,
+                        weekly_lectures=int(payload.get("weekly_lectures") or 0),
+                        weekly_practicals=int(payload.get("weekly_practicals") or 0),
+                        duration_minutes=int(payload.get("duration_minutes") or 60),
+                        practical_duration_minutes=int(payload.get("practical_duration_minutes") or 120),
+                    )
+                    sem.subjects.add(subj)
+                elif action == "update_subject":
+                    subj = Subject.objects.filter(id=payload.get("subject_id")).first()
+                    if not subj:
+                        return JsonResponse({"success": False, "error": "Subject not found."}, status=400)
+                    subj.weekly_lectures = int(payload.get("weekly_lectures") or 0)
+                    subj.weekly_practicals = int(payload.get("weekly_practicals") or 0)
+                    subj.duration_minutes = int(payload.get("duration_minutes") or 60)
+                    subj.practical_duration_minutes = int(payload.get("practical_duration_minutes") or 120)
+                    subj.save()
+                else:
+                    return JsonResponse({"success": False, "error": "Invalid curriculum action."}, status=400)
+        except Exception as exc:
+            logger.exception("Curriculum action failed.")
+            return JsonResponse({"success": False, "error": str(exc)}, status=400)
+
+        sem_subjs = [
+            {
+                "id": str(s.id),
+                "code": s.code,
+                "name": s.name,
+                "subject_type": s.type,
+                "weekly_lectures": s.weekly_lectures,
+                "weekly_practicals": s.weekly_practicals,
+                "duration_minutes": s.duration_minutes,
+                "practical_duration_minutes": s.practical_duration_minutes or 120,
+            }
+            for s in sem.subjects.all().order_by("code")
+        ]
+        prog_subjs = [
+            {"id": str(s.id), "code": s.code, "name": s.name}
+            for s in Subject.objects.filter(program=sem.program).order_by("code")
+        ]
+        return JsonResponse({"success": True, "semester_subjects": sem_subjs, "program_subjects": prog_subjs})
+
+    def _handle_save_division_assignments(self, payload):
+        from django.db import transaction
+
+        sem_id = payload.get("semester_id")
+        div_id = payload.get("division_id")
+        academic_year = (payload.get("academic_year") or "").strip()
+        items = payload.get("assignments", [])
+        if sem_id:
+            sem = Semester.objects.filter(id=sem_id).first()
+            if not sem:
+                return JsonResponse({"success": False, "error": "Selected semester does not exist."}, status=400)
+            target_divs = list(Division.objects.filter(semester=sem))
+            if not academic_year:
+                academic_year = sem.academic_year
+        else:
+            div = Division.objects.select_related("semester").filter(id=div_id).first()
+            if not div:
+                return JsonResponse({"success": False, "error": "Selected division does not exist."}, status=400)
+            target_divs = [div]
+            if not academic_year:
+                academic_year = div.semester.academic_year
+
+        try:
+            with transaction.atomic():
+                for div in target_divs:
+                    for item in items:
+                        subj_id = item.get("subject_id")
+                        teacher_id = item.get("teacher_id") or None
+                        if not subj_id:
+                            continue
+                        existing = TeacherSubject.objects.filter(
+                            division=div,
+                            academic_year=academic_year,
+                            subject_id=subj_id,
+                        ).first()
+                        if not teacher_id:
+                            if existing:
+                                existing.delete()
+                        elif existing:
+                            if str(existing.teacher_id) != str(teacher_id):
+                                existing.teacher_id = teacher_id
+                                existing.save()
+                        else:
+                            TeacherSubject.objects.create(
+                                teacher_id=teacher_id,
+                                subject_id=subj_id,
+                                division=div,
+                                academic_year=academic_year,
+                            )
+        except Exception as exc:
+            logger.exception("Failed saving semester/division assignments.")
+            return JsonResponse({"success": False, "error": str(exc)}, status=400)
+
+        updated_map = {}
+        if target_divs:
+            updated_map = {
+                str(ts.subject_id): str(ts.teacher_id)
+                for ts in TeacherSubject.objects.filter(division=target_divs[0], academic_year=academic_year)
+            }
+        return JsonResponse({"success": True, "teacher_subjects": updated_map})
+
+    def _handle_spreadsheet_bulk_save(self, payload):
+        from django.db import transaction
+
+        depts_payload = payload.get("departments", [])
+        progs_payload = payload.get("programs", [])
+        sems_payload = payload.get("semesters", [])
+        divs_payload = payload.get("divisions", [])
+
+        errors = {}
+        created = {"departments": 0, "programs": 0, "semesters": 0, "divisions": 0}
+        updated = {"departments": 0, "programs": 0, "semesters": 0, "divisions": 0}
+
+        dept_id_map = {}
+        prog_id_map = {}
+        sem_id_map = {}
+
+        try:
+            with transaction.atomic():
+                # 1. Departments
+                for idx, item in enumerate(depts_payload):
+                    row_id = str(item.get("id") or "")
+                    data = {"name": item.get("name", ""), "code": item.get("code", "")}
+                    if row_id and not row_id.startswith("new_"):
+                        obj = Department.objects.filter(id=row_id).first()
+                        if not obj:
+                            errors[f"dept_{idx}"] = "Department not found."
+                            raise ValueError("Department error")
+                        form = DepartmentForm(data=data, instance=obj)
+                        if form.is_valid():
+                            saved = form.save()
+                            dept_id_map[row_id] = str(saved.id)
+                            if item.get("_dirty"):
+                                updated["departments"] += 1
+                        else:
+                            errors[f"dept_{idx}"] = form.errors
+                            raise ValueError("Department error")
+                    else:
+                        form = DepartmentForm(data=data)
+                        if form.is_valid():
+                            saved = form.save()
+                            if row_id:
+                                dept_id_map[row_id] = str(saved.id)
+                            created["departments"] += 1
+                        else:
+                            errors[f"dept_{idx}"] = form.errors
+                            raise ValueError("Department error")
+
+                # 2. Programs
+                for idx, item in enumerate(progs_payload):
+                    row_id = str(item.get("id") or "")
+                    raw_dept = str(item.get("department_id") or "")
+                    resolved_dept = dept_id_map.get(raw_dept, raw_dept)
+                    data = {
+                        "name": item.get("name", ""),
+                        "code": item.get("code", ""),
+                        "department": resolved_dept,
+                        "duration_years": item.get("duration_years", 2),
+                    }
+                    if row_id and not row_id.startswith("new_"):
+                        obj = Program.objects.filter(id=row_id).first()
+                        if not obj:
+                            errors[f"prog_{idx}"] = "Program not found."
+                            raise ValueError("Program error")
+                        form = ProgramForm(data=data, instance=obj)
+                        if form.is_valid():
+                            saved = form.save()
+                            prog_id_map[row_id] = str(saved.id)
+                            if item.get("_dirty"):
+                                updated["programs"] += 1
+                        else:
+                            errors[f"prog_{idx}"] = form.errors
+                            raise ValueError("Program error")
+                    else:
+                        form = ProgramForm(data=data)
+                        if form.is_valid():
+                            saved = form.save()
+                            if row_id:
+                                prog_id_map[row_id] = str(saved.id)
+                            created["programs"] += 1
+                        else:
+                            errors[f"prog_{idx}"] = form.errors
+                            raise ValueError("Program error")
+
+                # 3. Semesters
+                for idx, item in enumerate(sems_payload):
+                    row_id = str(item.get("id") or "")
+                    raw_prog = str(item.get("program_id") or "")
+                    resolved_prog = prog_id_map.get(raw_prog, raw_prog)
+                    data = {
+                        "number": item.get("number", 1),
+                        "program": resolved_prog,
+                        "academic_year": item.get("academic_year", ""),
+                    }
+                    if row_id and not row_id.startswith("new_"):
+                        obj = Semester.objects.filter(id=row_id).first()
+                        if not obj:
+                            errors[f"sem_{idx}"] = "Semester not found."
+                            raise ValueError("Semester error")
+                        form = SemesterForm(data=data, instance=obj)
+                        if form.is_valid():
+                            saved = form.save()
+                            sem_id_map[row_id] = str(saved.id)
+                            if item.get("_dirty"):
+                                updated["semesters"] += 1
+                        else:
+                            errors[f"sem_{idx}"] = form.errors
+                            raise ValueError("Semester error")
+                    else:
+                        form = SemesterForm(data=data)
+                        if form.is_valid():
+                            saved = form.save()
+                            if row_id:
+                                sem_id_map[row_id] = str(saved.id)
+                            created["semesters"] += 1
+                        else:
+                            errors[f"sem_{idx}"] = form.errors
+                            raise ValueError("Semester error")
+
+                # 4. Divisions
+                for idx, item in enumerate(divs_payload):
+                    row_id = str(item.get("id") or "")
+                    raw_sem = str(item.get("semester_id") or "")
+                    resolved_sem = sem_id_map.get(raw_sem, raw_sem)
+                    data = {
+                        "name": item.get("name", ""),
+                        "semester": resolved_sem,
+                        "capacity": item.get("capacity", 60),
+                    }
+                    if row_id and not row_id.startswith("new_"):
+                        obj = Division.objects.filter(id=row_id).first()
+                        if not obj:
+                            errors[f"div_{idx}"] = "Division not found."
+                            raise ValueError("Division error")
+                        form = DivisionForm(data=data, instance=obj)
+                        if form.is_valid():
+                            form.save()
+                            if item.get("_dirty"):
+                                updated["divisions"] += 1
+                        else:
+                            errors[f"div_{idx}"] = form.errors
+                            raise ValueError("Division error")
+                    else:
+                        form = DivisionForm(data=data)
+                        if form.is_valid():
+                            new_div = form.save()
+                            created["divisions"] += 1
+                            # Sync existing semester-level assignments to the newly created division
+                            sibling_assignments = (
+                                TeacherSubject.objects.filter(
+                                    division__semester=new_div.semester,
+                                    academic_year=new_div.semester.academic_year,
+                                )
+                                .exclude(division=new_div)
+                                .values("subject_id", "teacher_id")
+                                .distinct()
+                            )
+                            for sa in sibling_assignments:
+                                TeacherSubject.objects.get_or_create(
+                                    division=new_div,
+                                    academic_year=new_div.semester.academic_year,
+                                    subject_id=sa["subject_id"],
+                                    defaults={"teacher_id": sa["teacher_id"]},
+                                )
+                        else:
+                            errors[f"div_{idx}"] = form.errors
+                            raise ValueError("Division error")
+        except ValueError:
+            return JsonResponse({"success": False, "errors": errors}, status=400)
+        except Exception as exc:
+            logger.exception("Spreadsheet bulk save failed.")
+            return JsonResponse({"success": False, "error": str(exc)}, status=500)
+
+        return JsonResponse({"success": True, "created": created, "updated": updated})
+
     def _handle_bulk_create(self, payload):
         from django.db import transaction
 
@@ -2411,8 +6394,8 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
             return JsonResponse({"success": False, "errors": {"semesters": "At least one semester is required."}}, status=400)
 
         errors = {}
-        created_counts = {"semesters": 0, "divisions": 0, "batches": 0, "subjects": 0}
-        updated_counts = {"semesters": 0, "divisions": 0, "batches": 0, "subjects": 0}
+        created_counts = {"semesters": 0, "divisions": 0, "subjects": 0}
+        updated_counts = {"semesters": 0, "divisions": 0, "subjects": 0}
 
         raw_ay_start = payload.get("academic_year_start")
         parsed_ay_start = None
@@ -2570,37 +6553,6 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
                                     f"Batch capacities ({batch_total}) must equal division capacity ({division.capacity})."
                                 )
                                 raise ValueError("Batch capacity mismatch")
-                        for b_idx, batch_item in enumerate(batches):
-                            batch_id = batch_item.get("id") or batch_item.get("batch_id")
-                            b_data = dict(batch_item)
-                            b_data.pop("id", None)
-                            b_data.pop("batch_id", None)
-                            b_data["division"] = str(division.id)
-                            if batch_id:
-                                batch = PracticalBatch.objects.filter(id=batch_id, division=division).first()
-                                if not batch:
-                                    errors[f"semester_{s_idx}_div_{d_idx}_batch_{b_idx}"] = (
-                                        "Selected practical batch does not exist in this division."
-                                    )
-                                    raise ValueError("Batch error")
-                                new_bname = str(b_data.get("name", batch.name)).strip()
-                                new_bcap = int(b_data.get("capacity", batch.capacity))
-                                if batch.name != new_bname or batch.capacity != new_bcap:
-                                    batch_form = PracticalBatchForm(data=b_data, instance=batch)
-                                    if batch_form.is_valid():
-                                        batch_form.save()
-                                        updated_counts["batches"] += 1
-                                    else:
-                                        errors[f"semester_{s_idx}_div_{d_idx}_batch_{b_idx}"] = batch_form.errors
-                                        raise ValueError("Batch error")
-                            else:
-                                batch_form = PracticalBatchForm(data=b_data)
-                                if batch_form.is_valid():
-                                    batch_form.save()
-                                    created_counts["batches"] += 1
-                                else:
-                                    errors[f"semester_{s_idx}_div_{d_idx}_batch_{b_idx}"] = batch_form.errors
-                                    raise ValueError("Batch error")
 
             # Process Program/Semester Subjects if provided
             sem_subjects_map = {}
@@ -2682,15 +6634,10 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
                 for s in p.semesters.all().order_by("number"):
                     s_divisions = []
                     for div in s.divisions.all().order_by("name"):
-                        div_batches = [
-                            {"id": str(b.id), "name": b.name, "capacity": b.capacity}
-                            for b in div.batches.all().order_by("name")
-                        ]
                         s_divisions.append({
                             "id": str(div.id),
                             "name": div.name,
                             "capacity": div.capacity,
-                            "batches": div_batches,
                         })
                     p_semesters.append({
                         "id": str(s.id),
@@ -2726,15 +6673,10 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
             for s in program.semesters.all().order_by("number"):
                 divisions_data = []
                 for div in s.divisions.all().order_by("name"):
-                    batches_data = [
-                        {"id": str(b.id), "name": b.name, "capacity": b.capacity}
-                        for b in div.batches.all().order_by("name")
-                    ]
                     divisions_data.append({
                         "id": str(div.id),
                         "name": div.name,
                         "capacity": div.capacity,
-                        "batches": batches_data,
                     })
                 semesters_data.append({
                     "id": str(s.id),
@@ -2789,7 +6731,97 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -2818,7 +6850,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -2850,6 +6881,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -2867,6 +7025,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
 
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
     def post(self, request, *args, **kwargs):
         import json
         from django.db import transaction
@@ -2875,6 +7160,13 @@ class TimetableDeleteView(StaffRequiredMixin, View):
             payload = json.loads(request.body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
 
         if isinstance(payload.get("semesters"), list):
             return self._handle_bulk_create(payload)
@@ -2988,19 +7280,8 @@ class TimetableDeleteView(StaffRequiredMixin, View):
                 if errors:
                     raise ValueError("Division error")
 
-                # 5. PRACTICAL BATCH (Optional)
-                batch = None
-                if batch_create:
-                    b_data = dict(batch_data)
-                    b_data["division"] = str(division.id)
-                    batch_form = PracticalBatchForm(data=b_data)
-                    if batch_form.is_valid():
-                        batch = batch_form.save()
-                    else:
-                        errors["batch"] = batch_form.errors
-
                 if errors:
-                    raise ValueError("Batch error")
+                    raise ValueError("Academic structure error")
 
         except ValueError:
             return JsonResponse({"success": False, "errors": errors}, status=400)
@@ -3010,8 +7291,6 @@ class TimetableDeleteView(StaffRequiredMixin, View):
 
         # Success message
         msg = f"Academic Structure for '{department.name} > {program.name} > Semester {semester.number} > Div {division.name}' successfully configured."
-        if batch:
-            msg += f" Practical Batch '{batch.name}' was also created."
         messages.success(request, msg)
 
         return JsonResponse({
@@ -3022,7 +7301,6 @@ class TimetableDeleteView(StaffRequiredMixin, View):
                 "program": {"id": str(program.id), "name": program.name, "code": program.code},
                 "semester": {"id": str(semester.id), "number": semester.number, "academic_year": semester.academic_year},
                 "division": {"id": str(division.id), "name": division.name, "capacity": division.capacity},
-                "batch": {"id": str(batch.id), "name": batch.name, "capacity": batch.capacity} if batch else None,
             }
         })
 
@@ -3318,7 +7596,97 @@ class ClassroomListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -3347,7 +7715,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -3379,6 +7746,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -3395,6 +7889,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class ClassroomCreateView(StaffRequiredMixin, View):
@@ -3516,7 +8137,97 @@ class LaboratoryListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -3545,7 +8256,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -3577,6 +8287,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -3593,6 +8430,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class LaboratoryCreateView(StaffRequiredMixin, View):
@@ -3646,7 +8610,7 @@ class LaboratoryDetailView(StaffRequiredMixin, View):
 
     def get(self, request, id, *args, **kwargs):
         lab = get_object_or_404(Laboratory, id=id)
-        slots = lab.timetable_slots.select_related("timetable", "subject", "teacher", "division", "batch").order_by("day", "start_time")
+        slots = lab.timetable_slots.select_related("timetable", "subject", "teacher", "division").order_by("day", "start_time")
         return render(request, self.template_name, {"laboratory": lab, "slots": slots})
 
 
@@ -3699,8 +8663,10 @@ class TimetableListView(StaffRequiredMixin, View):
             queryset = queryset.filter(academic_year=history_year)
 
         if show_history:
+            older_versions_count = max(0, queryset.count() - 5) if hasattr(queryset, "count") else max(0, len(queryset) - 5)
             queryset = queryset[:5]
         else:
+            older_versions_count = 0
             seen_draft_contexts = set()
             filtered_items = []
             for tt in queryset:
@@ -3757,6 +8723,9 @@ class TimetableListView(StaffRequiredMixin, View):
             "review_count": review_count,
             "preserved_querystring": preserved_querystring,
             "status_choices": Timetable.Status.choices,
+            "history_semester": history_semester,
+            "history_year": history_year,
+            "older_versions_count": older_versions_count,
         }
         if show_history:
             return render(request, "staff/timetables/version_history.html", context)
@@ -3768,7 +8737,97 @@ class TimetableListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -3797,7 +8856,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -3829,6 +8887,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -3845,6 +9030,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class TimetableCreateView(StaffRequiredMixin, View):
@@ -3943,7 +9255,7 @@ class TimetableDetailView(StaffRequiredMixin, View):
         slots_qs = (
             TimetableSlot.objects.filter(timetable=timetable)
             .select_related(
-                "division", "batch", "subject", "teacher", "teacher__user", "classroom", "laboratory"
+                "division", "subject", "teacher", "teacher__user", "classroom", "laboratory"
             )
             .order_by("start_time")
         )
@@ -4016,7 +9328,7 @@ class TimetableDetailView(StaffRequiredMixin, View):
         ).count()
 
         divisions = Division.objects.filter(semester=timetable.semester).order_by("name")
-        from academics.models import Classroom, Laboratory, TeacherSubject
+        from academics.models import Classroom, Laboratory
         quick_assignments = list(
             TeacherSubject.objects.filter(subject__program=timetable.semester.program)
             .select_related("teacher", "teacher__user", "subject")
@@ -4041,6 +9353,9 @@ class TimetableDetailView(StaffRequiredMixin, View):
             "divisions": divisions,
             "current_division": division_filter,
             "other_versions": other_versions,
+            "quick_assignments": quick_assignments,
+            "quick_classrooms": quick_classrooms,
+            "quick_laboratories": quick_laboratories,
         }
         from django.utils.http import url_has_allowed_host_and_scheme
         next_url = request.GET.get("next", "").strip()
@@ -4050,7 +9365,97 @@ class TimetableDetailView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -4079,7 +9484,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -4111,6 +9515,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -4127,6 +9658,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
 
 class TimetableSlotCreateView(StaffRequiredMixin, View):
@@ -4260,6 +9918,17 @@ class TimetableGenerateView(StaffRequiredMixin, View):
     """
     template_name = "staff/timetables/generate.html"
 
+    def _get_division_map_json(self):
+        div_map = {}
+        for d in Division.objects.select_related("semester").order_by("name"):
+            sid = str(d.semester_id)
+            div_map.setdefault(sid, []).append({
+                "id": str(d.id),
+                "name": d.name,
+                "academic_year": d.semester.academic_year,
+            })
+        return json.dumps(div_map)
+
     def get(self, request, *args, **kwargs):
         timetable_id = request.GET.get("timetable_id")
         initial_data = {}
@@ -4280,6 +9949,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 "form": form,
                 "target_timetable": target_timetable,
                 "interpreted_constraints": [],
+                "division_map_json": self._get_division_map_json(),
             },
         )
 
@@ -4772,7 +10442,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 generated_slots = list(
                     TimetableSlot.objects.filter(timetable=generated_tt)
                     .select_related(
-                        "division", "batch", "subject", "teacher", "teacher__user", "classroom", "laboratory"
+                        "division", "subject", "teacher", "teacher__user", "classroom", "laboratory"
                     )
                     .order_by("start_time", "division__name")
                 )
@@ -4902,7 +10572,97 @@ class TimetableConflictListView(StaffRequiredMixin, View):
             context["back_url"] = reverse("staff:timetables")
         context["departments"] = Department.objects.all().order_by("name")
         context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        sem_subjects_map = {}
+        for sem_obj in Semester.objects.prefetch_related("subjects").all():
+            sem_subjects_map[str(sem_obj.id)] = [
+                {
+                    "id": str(subj.id),
+                    "code": subj.code,
+                    "name": subj.name,
+                    "subject_type": subj.type,
+                    "weekly_lectures": subj.weekly_lectures,
+                    "weekly_practicals": subj.weekly_practicals,
+                    "duration_minutes": subj.duration_minutes,
+                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
+                }
+                for subj in sem_obj.subjects.all().order_by("code")
+            ]
+        prog_subjects_map = {}
+        for subj in Subject.objects.all().order_by("code"):
+            prog_subjects_map.setdefault(str(subj.program_id), []).append({
+                "id": str(subj.id),
+                "code": subj.code,
+                "name": subj.name,
+            })
+        teachers_list = [
+            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
+            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
+        ]
+        ts_map = {}
+        sem_ts_map = {}
+        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
+            key = f"{ts.division_id}|{ts.academic_year or ''}"
+            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
+            if ts.division.semester_id:
+                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
+
+        context["spreadsheet_data"] = {
+            "departments": [
+                {"id": str(d.id), "name": d.name, "code": d.code}
+                for d in Department.objects.all().order_by("name")
+            ],
+            "programs": [
+                {
+                    "id": str(p.id),
+                    "name": p.name,
+                    "code": p.code,
+                    "department_id": str(p.department_id),
+                    "duration_years": p.duration_years,
+                }
+                for p in Program.objects.select_related("department").all().order_by("name")
+            ],
+            "semesters": [
+                {
+                    "id": str(s.id),
+                    "number": s.number,
+                    "program_id": str(s.program_id),
+                    "academic_year": s.academic_year,
+                }
+                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
+            ],
+            "divisions": [
+                {
+                    "id": str(div.id),
+                    "name": div.name,
+                    "semester_id": str(div.semester_id),
+                    "capacity": div.capacity,
+                }
+                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
+                    "semester__program__name", "semester__number", "name"
+                )
+            ],
+            "semester_subjects": sem_subjects_map,
+            "program_subjects": prog_subjects_map,
+            "teachers": teachers_list,
+            "teacher_subjects": ts_map,
+            "semester_teacher_subjects": sem_ts_map,
+        }
         return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        import json
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
+        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -4931,7 +10691,6 @@ class TimetableCreateDraftView(StaffRequiredMixin, View):
                 TimetableSlot(
                     timetable=new_draft,
                     division=s.division,
-                    batch=s.batch,
                     subject=s.subject,
                     teacher=s.teacher,
                     classroom=s.classroom,
@@ -4963,6 +10722,133 @@ class TimetableWithdrawView(StaffRequiredMixin, View):
         return redirect("staff:timetables")
 
 
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
+
+
 class TimetableDeleteView(StaffRequiredMixin, View):
     """Permanently delete a regular timetable version and its slots (POST-only)."""
 
@@ -4979,6 +10865,133 @@ class TimetableDeleteView(StaffRequiredMixin, View):
         except ProtectedError:
             messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
         return redirect("staff:timetables")
+
+
+class TimetableBulkDeleteOlderView(StaffRequiredMixin, View):
+    """Permanently delete all timetable versions older than the latest 5 for a Semester + Academic Year."""
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        semester_id = request.POST.get("semester_id", "").strip()
+        academic_year = request.POST.get("academic_year", "").strip()
+        if not semester_id or not academic_year:
+            messages.error(request, "Semester and Academic Year are required for bulk cleanup.")
+            return redirect("staff:timetables")
+
+        qs = Timetable.objects.filter(
+            semester_id=semester_id, academic_year=academic_year
+        ).order_by("-created_at", "-version", "-id")
+        ids_to_delete = list(qs.values_list("id", flat=True)[5:])
+        if not ids_to_delete:
+            messages.info(request, "5 or fewer versions exist; no older versions to delete.")
+        else:
+            try:
+                with transaction.atomic():
+                    deleted_count, _ = Timetable.objects.filter(id__in=ids_to_delete).delete()
+                messages.success(request, f"Deleted {len(ids_to_delete)} older timetable version(s).")
+            except ProtectedError:
+                messages.error(request, "Cannot delete older versions because one or more are referenced by protected records.")
+        return redirect(f"{reverse('staff:timetables')}?history_semester={semester_id}&history_year={academic_year}")
+
+
+class CurriculumMatrixView(StaffRequiredMixin, View):
+    """Unified Semester Curriculum & Bulk Division Teacher Assignment Matrix."""
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        from staff.forms import AcademicYearChoiceField
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
+
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = None
+        if sem_id:
+            selected_sem = semesters.filter(id=sem_id).first()
+        elif semesters.exists():
+            selected_sem = semesters.first()
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = list(
+            TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE)
+            .select_related("user")
+            .order_by("user__first_name", "user__username")
+        )
+
+        ts_map = {}
+        if selected_sem and subjects:
+            for ts in TeacherSubject.objects.filter(subject__in=subjects).select_related("teacher"):
+                ts_map[(ts.subject_id, ts.division_id, ts.academic_year or "")] = ts.teacher_id
+
+        matrix_rows = []
+        for subj in subjects:
+            cells = []
+            for div in divisions:
+                tid = (
+                    ts_map.get((subj.id, div.id, acad_year))
+                    or ts_map.get((subj.id, div.id, ""))
+                    or ts_map.get((subj.id, None, ""))
+                )
+                cells.append({"division": div, "teacher_id": tid})
+            matrix_rows.append({"subject": subj, "cells": cells})
+
+        ay_choices = [c[0] for c in AcademicYearChoiceField().choices if c[0]]
+        if acad_year not in ay_choices:
+            ay_choices.insert(0, acad_year)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "programs": programs,
+                "semesters": semesters,
+                "selected_sem": selected_sem,
+                "divisions": divisions,
+                "teachers": teachers,
+                "matrix_rows": matrix_rows,
+                "current_program": prog_id,
+                "current_semester": str(selected_sem.id) if selected_sem else "",
+                "current_academic_year": acad_year,
+                "academic_years": ay_choices,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        sem_id = request.POST.get("semester_id", "").strip()
+        prog_id = request.POST.get("program_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip() or None
+        selected_sem = get_object_or_404(Semester, id=sem_id)
+        divisions = list(Division.objects.filter(semester=selected_sem))
+        subjects = list(selected_sem.subjects.all())
+
+        updated = 0
+        with transaction.atomic():
+            for subj in subjects:
+                for div in divisions:
+                    t_id = request.POST.get(f"assign_{subj.id}_{div.id}", "").strip()
+                    if t_id:
+                        TeacherSubject.objects.update_or_create(
+                            subject=subj,
+                            division=div,
+                            academic_year=acad_year,
+                            defaults={"teacher_id": t_id},
+                        )
+                        updated += 1
+        messages.success(request, f"Saved {updated} division teacher assignment(s) for {selected_sem}.")
+        return redirect(
+            f"{reverse('staff:curriculum_matrix')}?program={prog_id}&semester={sem_id}&academic_year={acad_year or ''}"
+        )
 
     def post(self, request, *args, **kwargs):
         # Action handler: re-run conflict detection or update status
@@ -5085,7 +11098,6 @@ class TimetableSlotQuickCreateView(StaffRequiredMixin, View):
     """
 
     def post(self, request, timetable_id, *args, **kwargs):
-        from academics.models import TeacherSubject
 
         timetable = get_object_or_404(Timetable, id=timetable_id)
         if timetable.status == Timetable.Status.PUBLISHED:
@@ -5155,6 +11167,13 @@ class TimetableSlotMoveView(StaffRequiredMixin, View):
             payload = json.loads(request.body.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+
+        if payload.get("mode") == "curriculum_action":
+            return self._handle_curriculum_action(payload)
+        if payload.get("mode") == "save_assignments":
+            return self._handle_save_division_assignments(payload)
+        if payload.get("mode") == "spreadsheet":
+            return self._handle_spreadsheet_bulk_save(payload)
 
         if isinstance(payload.get("semesters"), list):
             return self._handle_bulk_create(payload)
@@ -5245,556 +11264,41 @@ class TimetablePublishView(StaffRequiredMixin, View):
 
         from academics.services.timetable_completeness import validate_timetable_completeness
         completeness = validate_timetable_completeness(timetable)
-        if not completeness["is_complete"]:
-            messages.error(
-                request,
-                f"Cannot publish incomplete timetable ({completeness['total_scheduled']}/{completeness['total_required']} required slots). "
-                + "; ".join(completeness["issues"][:3]),
-            )
+        if not completeness.get("is_complete", True):
+            issues = completeness.get("issues") or []
+            detail = f": {'; '.join(issues[:3])}" if issues else ""
+            if len(issues) > 3:
+                detail += f" (+{len(issues) - 3} more)"
+            messages.error(request, f"Cannot publish incomplete timetable{detail}.")
             return redirect("staff:timetable_detail", id=timetable.id)
 
-        with transaction.atomic():
-            # 1. Archive previous published versions
-            prev_published = list(
+        if TimetableConflict.objects.filter(
+            timetable=timetable, status=TimetableConflict.Status.DETECTED
+        ).exists():
+            messages.error(request, "Cannot publish timetable with unresolved conflicts.")
+            return redirect("staff:timetable_detail", id=timetable.id)
+
+        try:
+            with transaction.atomic():
                 Timetable.objects.filter(
                     semester=timetable.semester,
                     academic_year=timetable.academic_year,
                     status=Timetable.Status.PUBLISHED,
-                ).exclude(pk=timetable.pk)
-            )
-            for prev in prev_published:
-                prev.status = Timetable.Status.ARCHIVED
-                prev.save(update_fields=["status", "updated_at"])
-                TimetableHistoryService.log_timetable_archived(prev, changed_by=request.user)
+                ).exclude(id=timetable.id).update(status=Timetable.Status.ARCHIVED)
 
-            # Retention: keep latest 3 previous non-published versions; archive older ones safely
-            older_drafts = list(
-                Timetable.objects.filter(
-                    semester=timetable.semester,
-                    academic_year=timetable.academic_year,
-                )
-                .exclude(pk=timetable.pk)
-                .exclude(status__in=[Timetable.Status.PUBLISHED, Timetable.Status.ARCHIVED])
-                .order_by("-version", "-created_at")[3:]
-            )
-            for old_tt in older_drafts:
-                old_tt.status = Timetable.Status.ARCHIVED
-                old_tt.save(update_fields=["status", "updated_at"])
+                timetable.status = Timetable.Status.PUBLISHED
+                if hasattr(timetable, "published_at"):
+                    timetable.published_at = timezone.now()
+                if hasattr(timetable, "published_by"):
+                    timetable.published_by = request.user
+                timetable.save()
 
-            old_status = timetable.status
-            timetable.status = Timetable.Status.PUBLISHED
-            from django.utils import timezone
-            timetable.published_at = timezone.now()
-            timetable.save(update_fields=["status", "published_at", "updated_at"])
+            messages.success(request, f"Timetable v{timetable.version} published successfully.")
+        except Exception as exc:
+            logger.exception("Error publishing timetable %s: %s", timetable.id, exc)
+            messages.error(request, "An unexpected error occurred while publishing the timetable.")
 
-            TimetableHistoryService.log_timetable_published(
-                timetable, changed_by=request.user, old_status=old_status
-            )
-
-        messages.success(request, f"Timetable {timetable.semester} ({timetable.academic_year}) v{timetable.version} has been published!")
         return redirect("staff:timetable_detail", id=timetable.id)
-
-
-class TimetableVersionHistoryView(StaffRequiredMixin, View):
-    """
-    Lists all versions for a given semester and academic year.
-    """
-
-    template_name = "staff/timetables/versions.html"
-
-    def get(self, request, id, *args, **kwargs):
-        timetable = get_object_or_404(Timetable.objects.select_related("semester", "semester__program"), id=id)
-        versions = (
-            Timetable.objects.filter(
-                semester=timetable.semester, academic_year=timetable.academic_year
-            )
-            .select_related("created_by")
-            .order_by("-version")
-        )
-
-        context = {
-            "timetable": timetable,
-            "versions": versions,
-        }
-        from django.utils.http import url_has_allowed_host_and_scheme
-        next_url = request.GET.get("next", "").strip()
-        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
-            context["back_url"] = next_url
-        else:
-            context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        return render(request, self.template_name, context)
-
-
-class TimetableCreateDraftView(StaffRequiredMixin, View):
-    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
-
-    def post(self, request, id, *args, **kwargs):
-        from django.db import transaction
-        from django.db.models import Max
-
-        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
-        with transaction.atomic():
-            max_ver = (
-                Timetable.objects.filter(
-                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
-                ).aggregate(Max("version"))["version__max"]
-                or 0
-            )
-            new_draft = Timetable.objects.create(
-                semester=pub_tt.semester,
-                academic_year=pub_tt.academic_year,
-                version=max_ver + 1,
-                status=Timetable.Status.DRAFT,
-                created_by=request.user,
-            )
-            slots_to_copy = [
-                TimetableSlot(
-                    timetable=new_draft,
-                    division=s.division,
-                    batch=s.batch,
-                    subject=s.subject,
-                    teacher=s.teacher,
-                    classroom=s.classroom,
-                    laboratory=s.laboratory,
-                    day=s.day,
-                    start_time=s.start_time,
-                    end_time=s.end_time,
-                    session_type=s.session_type,
-                )
-                for s in pub_tt.slots.all()
-            ]
-            if slots_to_copy:
-                TimetableSlot.objects.bulk_create(slots_to_copy)
-        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
-        return redirect("staff:timetable_detail", id=new_draft.id)
-
-
-class TimetableWithdrawView(StaffRequiredMixin, View):
-    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
-
-    def post(self, request, id, *args, **kwargs):
-        from django.db import transaction
-
-        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
-        with transaction.atomic():
-            pub_tt.status = Timetable.Status.ARCHIVED
-            pub_tt.save(update_fields=["status", "updated_at"])
-        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
-        return redirect("staff:timetables")
-
-
-class TimetableDeleteView(StaffRequiredMixin, View):
-    """Permanently delete a regular timetable version and its slots (POST-only)."""
-
-    def post(self, request, id, *args, **kwargs):
-        from django.db import transaction
-        from django.db.models import ProtectedError
-
-        tt = get_object_or_404(Timetable, id=id)
-        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
-        try:
-            with transaction.atomic():
-                tt.delete()
-            messages.success(request, f"Deleted timetable {label}.")
-        except ProtectedError:
-            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
-        return redirect("staff:timetables")
-
-
-class TimetableChangeLogView(StaffRequiredMixin, View):
-    """
-    Renders audit activity log history for a specific timetable or across all timetables.
-    """
-
-    template_name = "staff/timetables/history.html"
-
-    def get(self, request, *args, **kwargs):
-        timetable_id = request.GET.get("timetable")
-        target_timetable = None
-
-        logs_qs = (
-            TimetableChangeLog.objects.select_related(
-                "timetable",
-                "timetable__semester",
-                "timetable__semester__program",
-                "timetable_slot",
-                "timetable_slot__subject",
-                "changed_by",
-            )
-            .all()
-            .order_by("-created_at")
-        )
-
-        if timetable_id:
-            target_timetable = get_object_or_404(Timetable, id=timetable_id)
-            logs_qs = logs_qs.filter(timetable=target_timetable)
-
-        action_filter = request.GET.get("action", "")
-        if action_filter:
-            logs_qs = logs_qs.filter(action=action_filter)
-
-        paginator = Paginator(logs_qs, 20)
-        page_number = request.GET.get("page", 1)
-        page_obj = paginator.get_page(page_number)
-
-        timetables = Timetable.objects.select_related("semester", "semester__program").order_by("-updated_at")
-
-        context = {
-            "page_obj": page_obj,
-            "paginator": paginator,
-            "target_timetable": target_timetable,
-            "timetables": timetables,
-            "current_timetable": timetable_id,
-            "current_action": action_filter,
-            "actions": TimetableChangeLog.Action.choices,
-        }
-        from django.utils.http import url_has_allowed_host_and_scheme
-        next_url = request.GET.get("next", "").strip()
-        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
-            context["back_url"] = next_url
-        else:
-            context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        return render(request, self.template_name, context)
-
-
-class TimetableCreateDraftView(StaffRequiredMixin, View):
-    """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
-
-    def post(self, request, id, *args, **kwargs):
-        from django.db import transaction
-        from django.db.models import Max
-
-        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
-        with transaction.atomic():
-            max_ver = (
-                Timetable.objects.filter(
-                    semester=pub_tt.semester, academic_year=pub_tt.academic_year
-                ).aggregate(Max("version"))["version__max"]
-                or 0
-            )
-            new_draft = Timetable.objects.create(
-                semester=pub_tt.semester,
-                academic_year=pub_tt.academic_year,
-                version=max_ver + 1,
-                status=Timetable.Status.DRAFT,
-                created_by=request.user,
-            )
-            slots_to_copy = [
-                TimetableSlot(
-                    timetable=new_draft,
-                    division=s.division,
-                    batch=s.batch,
-                    subject=s.subject,
-                    teacher=s.teacher,
-                    classroom=s.classroom,
-                    laboratory=s.laboratory,
-                    day=s.day,
-                    start_time=s.start_time,
-                    end_time=s.end_time,
-                    session_type=s.session_type,
-                )
-                for s in pub_tt.slots.all()
-            ]
-            if slots_to_copy:
-                TimetableSlot.objects.bulk_create(slots_to_copy)
-        messages.success(request, f"Created Draft v{new_draft.version} from Published v{pub_tt.version}.")
-        return redirect("staff:timetable_detail", id=new_draft.id)
-
-
-class TimetableWithdrawView(StaffRequiredMixin, View):
-    """Withdraw an active PUBLISHED timetable by archiving it without deleting slots/history."""
-
-    def post(self, request, id, *args, **kwargs):
-        from django.db import transaction
-
-        pub_tt = get_object_or_404(Timetable, id=id, status=Timetable.Status.PUBLISHED)
-        with transaction.atomic():
-            pub_tt.status = Timetable.Status.ARCHIVED
-            pub_tt.save(update_fields=["status", "updated_at"])
-        messages.success(request, f"Withdrew publication for v{pub_tt.version} (archived).")
-        return redirect("staff:timetables")
-
-
-class TimetableDeleteView(StaffRequiredMixin, View):
-    """Permanently delete a regular timetable version and its slots (POST-only)."""
-
-    def post(self, request, id, *args, **kwargs):
-        from django.db import transaction
-        from django.db.models import ProtectedError
-
-        tt = get_object_or_404(Timetable, id=id)
-        label = f"{tt.semester} ({tt.academic_year}) v{tt.version} [{tt.status}]"
-        try:
-            with transaction.atomic():
-                tt.delete()
-            messages.success(request, f"Deleted timetable {label}.")
-        except ProtectedError:
-            messages.error(request, f"Cannot delete {label} because it is referenced by protected records.")
-        return redirect("staff:timetables")
-
-
-class SubstitutionManageView(StaffRequiredMixin, View):
-    """
-    Staff screen for viewing approved teacher leaves, affected published slots,
-    ranked substitute recommendations, and confirming substitutions.
-    """
-
-    template_name = "staff/timetables/substitutions.html"
-
-    def get(self, request, *args, **kwargs):
-        leave_id = request.GET.get("leave")
-        pending_leaves = TeacherLeave.objects.filter(
-            status=TeacherLeave.Status.PENDING
-        ).select_related("teacher", "teacher__user").order_by("start_date", "-created_at")
-
-        approved_leaves = TeacherLeave.objects.filter(
-            status=TeacherLeave.Status.APPROVED
-        ).select_related("teacher", "teacher__user").order_by("-start_date")
-
-        selected_leave = None
-        suggestions_data = None
-        if leave_id:
-            selected_leave = get_object_or_404(
-                TeacherLeave.objects.select_related("teacher", "teacher__user"),
-                id=leave_id,
-                status=TeacherLeave.Status.APPROVED,
-            )
-        elif approved_leaves.exists():
-            selected_leave = approved_leaves.first()
-
-        if selected_leave:
-            suggestions_data = SubstituteSuggestionService.get_suggestions_for_leave(selected_leave)
-
-        recent_substitutions = TeacherSubstitution.objects.select_related(
-            "timetable_slot",
-            "timetable_slot__subject",
-            "timetable_slot__division",
-            "absent_teacher__user",
-            "substitute_teacher__user",
-        ).order_by("-assigned_at")[:15]
-
-        return render(
-            request,
-            self.template_name,
-            {
-                "pending_leaves": pending_leaves,
-                "approved_leaves": approved_leaves,
-                "selected_leave": selected_leave,
-                "suggestions_data": suggestions_data,
-                "recent_substitutions": recent_substitutions,
-            },
-        )
-
-    def post(self, request, *args, **kwargs):
-        from django.core.exceptions import ValidationError as DjangoValidationError
-
-        slot_id = request.POST.get("slot_id")
-        substitute_teacher_id = request.POST.get("substitute_teacher_id")
-        leave_id = request.POST.get("leave_id") or None
-        reason = request.POST.get("reason", "").strip()
-
-        try:
-            sub = SubstituteSuggestionService.confirm_substitution(
-                slot_id=slot_id,
-                substitute_teacher_id=substitute_teacher_id,
-                reason=reason,
-                assigned_by=request.user,
-                teacher_leave_id=leave_id,
-            )
-            messages.success(
-                request,
-                f"Substitute confirmed: {sub.substitute_teacher.user.get_full_name() or sub.substitute_teacher.user.username} assigned.",
-            )
-        except DjangoValidationError as e:
-            err_text = "; ".join(e.messages) if hasattr(e, "messages") else str(e)
-            messages.error(request, f"Could not confirm substitution: {err_text}")
-
-        redirect_url = reverse("staff:substitutions")
-        if leave_id:
-            redirect_url = f"{redirect_url}?leave={leave_id}"
-        return redirect(redirect_url)
-
-
-class AcademicMonitoringView(StaffRequiredMixin, View):
-    """
-    Staff college-wide academic monitoring:
-    - Teachers & assigned subjects
-    - Divisions & student counts
-    - Published and unpublished marks
-    - Teacher-wise publication & marks audit history
-    """
-
-    template_name = "staff/academics/monitoring.html"
-
-    def get(self, request, *args, **kwargs):
-        teacher_assignments = TeacherSubject.objects.select_related(
-            "teacher__user", "subject", "subject__program"
-        ).order_by("teacher__employee_code", "subject__code")
-
-        examinations = Examination.objects.select_related("semester", "semester__program").order_by("-start_date")
-        marks_qs = StudentMark.objects.select_related(
-            "exam_schedule__examination",
-            "exam_schedule__subject",
-            "student__user",
-            "student__division",
-            "entered_by",
-            "published_by",
-        ).order_by("-updated_at")[:50]
-
-        audit_logs = MarksAuditLog.objects.select_related(
-            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).order_by("-created_at")[:30]
-
-        return render(
-            request,
-            self.template_name,
-            {
-                "teacher_assignments": teacher_assignments,
-                "examinations": examinations,
-                "marks": marks_qs,
-                "audit_logs": audit_logs,
-            },
-        )
-
-
-class ReschedulingManageView(StaffRequiredMixin, View):
-    """
-    Staff screen for inspecting a published timetable slot, reviewing ranked
-    rescheduling suggestions, and creating a draft timetable version on confirmation.
-    """
-
-    template_name = "staff/timetables/rescheduling.html"
-
-    def get(self, request, *args, **kwargs):
-        slot_id = request.GET.get("slot")
-        published_slots = (
-            TimetableSlot.objects.filter(timetable__status=Timetable.Status.PUBLISHED)
-            .exclude(status=TimetableSlot.Status.CANCELLED)
-            .select_related("timetable", "timetable__semester", "subject", "division", "teacher__user")
-            .order_by("day", "start_time")
-        )
-
-        selected_slot = None
-        suggestions_data = None
-        error_msg = None
-
-        if slot_id:
-            selected_slot = get_object_or_404(
-                TimetableSlot.objects.select_related(
-                    "timetable", "subject", "division", "batch", "teacher__user", "classroom", "laboratory"
-                ),
-                id=slot_id,
-            )
-            try:
-                suggestions_data = ReschedulingSuggestionService.get_suggestions_for_slot(selected_slot.id)
-            except Exception as e:
-                error_msg = str(e)
-
-        recent_reschedules = SlotReschedule.objects.select_related(
-            "original_slot__subject",
-            "original_slot__division",
-            "new_teacher__user",
-            "new_timetable",
-        ).order_by("-created_at")[:15]
-
-        return render(
-            request,
-            self.template_name,
-            {
-                "published_slots": published_slots,
-                "selected_slot": selected_slot,
-                "suggestions_data": suggestions_data,
-                "error_msg": error_msg,
-                "recent_reschedules": recent_reschedules,
-            },
-        )
-
-    def post(self, request, *args, **kwargs):
-        from django.core.exceptions import ValidationError as DjangoValidationError
-
-        slot_id = request.POST.get("slot_id")
-        teacher_id = request.POST.get("teacher_id")
-        day = request.POST.get("day")
-        start_time = request.POST.get("start_time")
-        end_time = request.POST.get("end_time")
-        classroom_id = request.POST.get("classroom_id") or None
-        laboratory_id = request.POST.get("laboratory_id") or None
-        reason = request.POST.get("reason", "").strip()
-
-        try:
-            result = ReschedulingSuggestionService.confirm_reschedule(
-                slot_id=slot_id,
-                teacher_id=teacher_id,
-                day=day,
-                start_time=start_time,
-                end_time=end_time,
-                classroom_id=classroom_id,
-                laboratory_id=laboratory_id,
-                reason=reason,
-                user=request.user,
-            )
-            new_tt_id = result["new_timetable"]["id"]
-            messages.success(
-                request,
-                f"Rescheduled draft v{result['new_timetable']['version']} created. Review and publish when ready.",
-            )
-            return redirect("staff:timetable_detail", id=new_tt_id)
-        except DjangoValidationError as e:
-            err_text = "; ".join(e.messages) if hasattr(e, "messages") else str(e)
-            messages.error(request, f"Could not confirm reschedule: {err_text}")
-
-        redirect_url = reverse("staff:rescheduling")
-        if slot_id:
-            redirect_url = f"{redirect_url}?slot={slot_id}"
-        return redirect(redirect_url)
-
-
-class AcademicMonitoringView(StaffRequiredMixin, View):
-    """
-    Staff college-wide academic monitoring:
-    - Teachers & assigned subjects
-    - Divisions & student counts
-    - Published and unpublished marks
-    - Teacher-wise publication & marks audit history
-    """
-
-    template_name = "staff/academics/monitoring.html"
-
-    def get(self, request, *args, **kwargs):
-        teacher_assignments = TeacherSubject.objects.select_related(
-            "teacher__user", "subject", "subject__program"
-        ).order_by("teacher__employee_code", "subject__code")
-
-        examinations = Examination.objects.select_related("semester", "semester__program").order_by("-start_date")
-        marks_qs = StudentMark.objects.select_related(
-            "exam_schedule__examination",
-            "exam_schedule__subject",
-            "student__user",
-            "student__division",
-            "entered_by",
-            "published_by",
-        ).order_by("-updated_at")[:50]
-
-        audit_logs = MarksAuditLog.objects.select_related(
-            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).order_by("-created_at")[:30]
-
-        return render(
-            request,
-            self.template_name,
-            {
-                "teacher_assignments": teacher_assignments,
-                "examinations": examinations,
-                "marks": marks_qs,
-                "audit_logs": audit_logs,
-            },
-        )
-
-
 
 
 
@@ -5802,126 +11306,280 @@ class AcademicMonitoringView(StaffRequiredMixin, View):
 
 
 class AcademicSubjectBulkView(StaffRequiredMixin, View):
-    """Dedicated Bulk Subject & Semester Assignment Management page."""
+    """
+    Bulk curriculum & division-wise teacher assignment matrix for a selected Semester.
+    """
 
-    template_name = "staff/academic/subjects/bulk.html"
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
 
     def get(self, request, *args, **kwargs):
-        if request.GET.get("action") == "load_program":
-            program_id = request.GET.get("program_id")
-            program = Program.objects.filter(id=program_id).first()
-            if not program:
-                return JsonResponse({"success": False, "error": "Program not found."}, status=404)
-            semesters_data = [
-                {
-                    "id": str(s.id),
-                    "number": s.number,
-                    "academic_year": s.academic_year,
-                    "subjects": [
-                        {
-                            "id": str(subj.id),
-                            "name": subj.name,
-                            "code": subj.code,
-                            "type": subj.type,
-                            "credits": float(subj.credits),
-                            "weekly_lectures": subj.weekly_lectures,
-                            "weekly_practicals": subj.weekly_practicals,
-                            "duration_minutes": subj.duration_minutes,
-                        }
-                        for subj in s.subjects.all().order_by("code")
-                    ],
-                }
-                for s in program.semesters.all().order_by("number")
-            ]
-            program_subjects = [
-                {
-                    "id": str(subj.id),
-                    "name": subj.name,
-                    "code": subj.code,
-                    "type": subj.type,
-                    "credits": float(subj.credits),
-                    "weekly_lectures": subj.weekly_lectures,
-                    "weekly_practicals": subj.weekly_practicals,
-                    "duration_minutes": subj.duration_minutes,
-                }
-                for subj in program.subjects.all().order_by("code")
-            ]
-            return JsonResponse({
-                "success": True,
-                "program_id": str(program.id),
-                "semesters": semesters_data,
-                "subjects": program_subjects,
-            })
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip()
 
-        return render(request, self.template_name, {
-            "departments": Department.objects.all().order_by("name"),
-            "programs": Program.objects.select_related("department").all().order_by("name"),
-        })
+        programs = Program.objects.select_related("department").all().order_by("name")
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = semesters.filter(id=sem_id).first() if sem_id else semesters.first()
+        if selected_sem and not acad_year:
+            acad_year = selected_sem.academic_year
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
+        academic_years = list(
+            Semester.objects.values_list("academic_year", flat=True).distinct().order_by("-academic_year")
+        )
+        if acad_year and acad_year not in academic_years:
+            academic_years.insert(0, acad_year)
+
+        existing_map = {}
+        if selected_sem and subjects and divisions:
+            ts_qs = TeacherSubject.objects.filter(
+                subject__in=subjects,
+                division__in=divisions,
+                academic_year=acad_year,
+            )
+            for ts in ts_qs:
+                existing_map[(ts.subject_id, ts.division_id)] = ts.teacher_id
+
+        matrix_rows = [
+            {
+                "subject": subj,
+                "cells": [
+                    {
+                        "division": div,
+                        "teacher_id": existing_map.get((subj.id, div.id)),
+                    }
+                    for div in divisions
+                ],
+            }
+            for subj in subjects
+        ]
+
+        context = {
+            "programs": programs,
+            "semesters": semesters,
+            "selected_sem": selected_sem,
+            "divisions": divisions,
+            "subjects": subjects,
+            "teachers": teachers,
+            "academic_years": academic_years,
+            "matrix_rows": matrix_rows,
+            "current_program": prog_id,
+            "current_semester": str(selected_sem.id) if selected_sem else "",
+            "current_academic_year": acad_year,
+            "back_url": reverse("staff:academic_subjects"),
+        }
+        return render(request, self.template_name, context)
 
     def post(self, request, *args, **kwargs):
-        import json
-        from django.db import transaction
+        prog_id = request.POST.get("program_id", "").strip()
+        sem_id = request.POST.get("semester_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip()
 
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
+        with transaction.atomic():
+            for key, val in request.POST.items():
+                if not key.startswith("assign_"):
+                    continue
+                parts = key.split("_", 2)
+                if len(parts) != 3:
+                    continue
+                _, subj_id, div_id = parts
+                teacher_id = val.strip()
+                if teacher_id:
+                    TeacherSubject.objects.update_or_create(
+                        subject_id=subj_id,
+                        division_id=div_id,
+                        academic_year=acad_year,
+                        defaults={"teacher_id": teacher_id},
+                    )
+                else:
+                    TeacherSubject.objects.filter(
+                        subject_id=subj_id,
+                        division_id=div_id,
+                        academic_year=acad_year,
+                    ).delete()
 
-        program = Program.objects.filter(id=payload.get("program_id")).first()
-        if not program:
-            return JsonResponse({"success": False, "errors": {"program": "Selected program does not exist."}}, status=400)
+        messages.success(request, "Curriculum assignments saved.")
+        redirect_url = reverse("staff:academic_subject_bulk")
+        params = []
+        if prog_id:
+            params.append(f"program={prog_id}")
+        if sem_id:
+            params.append(f"semester={sem_id}")
+        if acad_year:
+            params.append(f"academic_year={acad_year}")
+        if params:
+            redirect_url = f"{redirect_url}?{'&'.join(params)}"
+        return redirect(redirect_url)
 
-        semesters_payload = payload.get("semesters", [])
-        errors = {}
-        created_count = 0
-        updated_count = 0
-        try:
-            with transaction.atomic():
-                for s_idx, sem_item in enumerate(semesters_payload):
-                    semester = Semester.objects.filter(id=sem_item.get("id"), program=program).first()
-                    if not semester:
-                        errors[f"semester_{s_idx}"] = "Selected semester does not belong to this program."
-                        raise ValueError("Semester ownership error")
-                    resolved_subjects = []
-                    for r_idx, subj_item in enumerate(sem_item.get("subjects", [])):
-                        subj_id = subj_item.get("id")
-                        s_data = {
-                            "program": str(program.id),
-                            "name": str(subj_item.get("name", "")).strip(),
-                            "code": str(subj_item.get("code", "")).strip(),
-                            "type": subj_item.get("type", Subject.Type.LECTURE),
-                            "has_lecture": int(subj_item.get("weekly_lectures", 3) or 0) > 0,
-                            "has_practical": int(subj_item.get("weekly_practicals", 0) or 0) > 0,
-                            "has_tutorial": subj_item.get("type") == Subject.Type.TUTORIAL,
-                            "credits": subj_item.get("credits", 3.0),
-                            "weekly_lectures": subj_item.get("weekly_lectures", 3),
-                            "weekly_practicals": subj_item.get("weekly_practicals", 0),
-                            "duration_minutes": subj_item.get("duration_minutes", 60),
-                        }
-                        if subj_id:
-                            subj = Subject.objects.filter(id=subj_id, program=program).first()
-                            if not subj:
-                                errors[f"sem_{s_idx}_row_{r_idx}"] = "Subject does not belong to this program."
-                                raise ValueError("Subject ownership error")
-                            subj_form = SubjectForm(data=s_data, instance=subj)
-                            if subj_form.is_valid():
-                                if subj_form.has_changed():
-                                    subj = subj_form.save()
-                                    updated_count += 1
-                            else:
-                                errors[f"sem_{s_idx}_row_{r_idx}"] = subj_form.errors
-                                raise ValueError("Subject error")
-                        else:
-                            subj_form = SubjectForm(data=s_data)
-                            if subj_form.is_valid():
-                                subj = subj_form.save()
-                                created_count += 1
-                            else:
-                                errors[f"sem_{s_idx}_row_{r_idx}"] = subj_form.errors
-                                raise ValueError("Subject error")
-                        if subj not in resolved_subjects:
-                            resolved_subjects.append(subj)
-                    semester.subjects.set(resolved_subjects)
-            return JsonResponse({"success": True, "created": created_count, "updated": updated_count})
-        except ValueError:
-            return JsonResponse({"success": False, "errors": errors}, status=400)
+
+class ReschedulingManageView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/rescheduling.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class SubstitutionManageView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/substitutions.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class TimetableChangeLogView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/history.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class TimetableVersionHistoryView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/version_history.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class AcademicSubjectBulkView(StaffRequiredMixin, View):
+    """
+    Bulk curriculum & division-wise teacher assignment matrix for a selected Semester.
+    """
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip()
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = semesters.filter(id=sem_id).first() if sem_id else semesters.first()
+        if selected_sem and not acad_year:
+            acad_year = selected_sem.academic_year
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
+        academic_years = list(
+            Semester.objects.values_list("academic_year", flat=True).distinct().order_by("-academic_year")
+        )
+        if acad_year and acad_year not in academic_years:
+            academic_years.insert(0, acad_year)
+
+        existing_map = {}
+        if selected_sem and subjects and divisions:
+            ts_qs = TeacherSubject.objects.filter(
+                subject__in=subjects,
+                division__in=divisions,
+                academic_year=acad_year,
+            )
+            for ts in ts_qs:
+                existing_map[(ts.subject_id, ts.division_id)] = ts.teacher_id
+
+        matrix_rows = [
+            {
+                "subject": subj,
+                "cells": [
+                    {
+                        "division": div,
+                        "teacher_id": existing_map.get((subj.id, div.id)),
+                    }
+                    for div in divisions
+                ],
+            }
+            for subj in subjects
+        ]
+
+        context = {
+            "programs": programs,
+            "semesters": semesters,
+            "selected_sem": selected_sem,
+            "divisions": divisions,
+            "subjects": subjects,
+            "teachers": teachers,
+            "academic_years": academic_years,
+            "matrix_rows": matrix_rows,
+            "current_program": prog_id,
+            "current_semester": str(selected_sem.id) if selected_sem else "",
+            "current_academic_year": acad_year,
+            "back_url": reverse("staff:academic_subjects"),
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        prog_id = request.POST.get("program_id", "").strip()
+        sem_id = request.POST.get("semester_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip()
+
+        with transaction.atomic():
+            for key, val in request.POST.items():
+                if not key.startswith("assign_"):
+                    continue
+                parts = key.split("_", 2)
+                if len(parts) != 3:
+                    continue
+                _, subj_id, div_id = parts
+                teacher_id = val.strip()
+                if teacher_id:
+                    TeacherSubject.objects.update_or_create(
+                        subject_id=subj_id,
+                        division_id=div_id,
+                        academic_year=acad_year,
+                        defaults={"teacher_id": teacher_id},
+                    )
+                else:
+                    TeacherSubject.objects.filter(
+                        subject_id=subj_id,
+                        division_id=div_id,
+                        academic_year=acad_year,
+                    ).delete()
+
+        messages.success(request, "Curriculum assignments saved.")
+        redirect_url = reverse("staff:academic_subject_bulk")
+        params = []
+        if prog_id:
+            params.append(f"program={prog_id}")
+        if sem_id:
+            params.append(f"semester={sem_id}")
+        if acad_year:
+            params.append(f"academic_year={acad_year}")
+        if params:
+            redirect_url = f"{redirect_url}?{'&'.join(params)}"
+        return redirect(redirect_url)
+
+
+class ReschedulingManageView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/rescheduling.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class SubstitutionManageView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/substitutions.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class TimetableChangeLogView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/history.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class TimetableVersionHistoryView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/version_history.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
