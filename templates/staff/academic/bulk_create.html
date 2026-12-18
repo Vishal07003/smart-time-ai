@@ -1,827 +1,847 @@
 {% extends "staff/base.html" %}
-
-{% block title %}Unified Academic Structure Management | SMART-TIME AI{% endblock %}
-{% block header_title %}Unified Academic Structure Management{% endblock %}
+{% block title %}Academic Tree Manager | SMART-TIME AI{% endblock %}
 
 {% block content %}
-<div class="space-y-4 w-full pb-12">
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-            <h1 class="text-2xl font-bold text-slate-900">Unified Academic Structure Management</h1>
-            <p class="text-xs text-slate-500 mt-1">Manage Departments, Programs, Semesters, Divisions, and Practical Batches from one page. Existing records load automatically for direct editing.</p>
+<div class="w-full space-y-3 pb-8">
+    <!-- Compact Header & Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            {% include "staff/partials/back_button.html" with fallback_url=back_url label="Back to Departments" %}
+            <div>
+                <h1 class="text-lg font-bold text-slate-900 tracking-tight leading-tight">Academic Structure Tree</h1>
+                <p class="text-[11px] text-slate-500">Department → Program → Semester → Division</p>
+            </div>
         </div>
-        <a href="{% url 'staff:academic_departments' %}" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
-            <span>Back to Academic Lists</span>
-        </a>
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="undoBtn" onclick="undoChange()" disabled class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-semibold transition cursor-pointer" title="Undo">Undo</button>
+            <button type="button" id="redoBtn" onclick="redoChange()" disabled class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-40 text-slate-700 text-xs font-semibold transition cursor-pointer" title="Redo">Redo</button>
+            <span class="text-xs text-slate-600 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
+                Pending: <strong id="pendingChangesCount" class="text-indigo-600">0</strong>
+            </span>
+            <button type="button" onclick="addDepartmentNode()" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition cursor-pointer">+ Add Department</button>
+            <button type="button" id="saveAllBtn" onclick="saveAllTreeChanges()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs transition cursor-pointer">Save All Changes</button>
+        </div>
     </div>
 
-    <div class="rounded-2xl bg-white border border-slate-200/70 p-4 sm:p-5 shadow-xs space-y-4 w-full">
-        {% csrf_token %}
-        <div id="bulkErrorBox" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
-        <div id="bulkSuccessBox" class="hidden p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700"></div>
+    <!-- Notifications -->
+    <div id="bulkSuccessBox" class="hidden rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 font-medium"></div>
+    <div id="bulkErrorBox" class="hidden rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 font-medium"></div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-                <div class="flex items-center justify-between mb-1">
-                    <label class="block text-xs font-semibold text-slate-700">Department</label>
-                    <button type="button" onclick="toggleInlineDept(true)" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Create Department</button>
-                </div>
-                <select id="bulkDeptSelect" data-searchable="true" onchange="onBulkDeptChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
-                    <option value="">Select Department...</option>
-                    {% for d in departments %}
-                        <option value="{{ d.id }}">{{ d.name }} ({{ d.code }})</option>
-                    {% endfor %}
-                </select>
-                <div id="inlineDeptBox" class="hidden mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div class="grid grid-cols-2 gap-2">
-                        <input type="text" id="inlineDeptName" placeholder="Department Name" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
-                        <input type="text" id="inlineDeptCode" placeholder="Code (e.g. CS)" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
-                    </div>
-                    <div id="inlineDeptErr" class="hidden text-[11px] text-rose-600"></div>
-                    <div class="flex justify-end gap-2">
-                        <button type="button" onclick="toggleInlineDept(false)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600">Cancel</button>
-                        <button type="button" id="inlineDeptSaveBtn" onclick="createInlineDept()" class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Create</button>
-                    </div>
-                </div>
-            </div>
-            <div>
-                <div class="flex items-center justify-between mb-1">
-                    <label class="block text-xs font-semibold text-slate-700">Program</label>
-                    <button type="button" onclick="toggleInlineProg(true)" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Create Program</button>
-                </div>
-                <select id="bulkProgSelect" data-searchable="true" onchange="onBulkProgChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
-                    <option value="">Select Program...</option>
-                    {% for p in programs %}
-                        <option value="{{ p.id }}" data-dept="{{ p.department_id }}">{{ p.name }} ({{ p.code }})</option>
-                    {% endfor %}
-                </select>
-                <div id="inlineProgBox" class="hidden mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div class="grid grid-cols-3 gap-2">
-                        <input type="text" id="inlineProgName" placeholder="Program Name" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
-                        <input type="text" id="inlineProgCode" placeholder="Code (e.g. MCA)" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
-                        <input type="number" id="inlineProgDur" min="1" max="10" value="2" placeholder="Years" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">
-                    </div>
-                    <div id="inlineProgErr" class="hidden text-[11px] text-rose-600"></div>
-                    <div class="flex justify-end gap-2">
-                        <button type="button" onclick="toggleInlineProg(false)" class="px-2.5 py-1 rounded-lg border border-slate-200 text-xs text-slate-600">Cancel</button>
-                        <button type="button" id="inlineProgSaveBtn" onclick="createInlineProg()" class="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold">Create</button>
-                    </div>
-                </div>
-            </div>
-            <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Academic Year Start</label>
-                <input type="text" id="bulkAcademicYearStart" value="2026-2027" placeholder="e.g. 2026-2027" oninput="onAcademicYearStartChange()" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white">
-                <p class="text-[11px] text-slate-500 mt-1">Two consecutive semesters per academic year (Sem 1–2, Sem 3–4, etc.).</p>
-            </div>
+    {% csrf_token %}
+
+    <!-- Search & Bulk Selection Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-2">
+        <div class="flex items-center gap-2 flex-1 min-w-[220px]">
+            <input type="text" id="treeSearchInput" oninput="onSearchInput(this.value)" placeholder="Search departments, programs, semesters, divisions..." class="w-full max-w-sm px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-slate-50/50 focus:bg-white outline-none">
+            <button type="button" onclick="expandAllNodes(true)" class="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Expand All</button>
+            <button type="button" onclick="expandAllNodes(false)" class="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Collapse All</button>
         </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
-            <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Total Semesters</label>
-                <input type="number" id="bulkTotalSemesters" min="1" max="12" value="2" oninput="onTotalSemestersChange()" class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white">
-                <p id="totalSemWarning" class="hidden text-[11px] text-amber-700 mt-1">Existing semesters are not silently deleted. Use Safe Delete to remove saved semesters.</p>
-            </div>
-            <div>
-                <label class="block text-xs font-semibold text-slate-700 mb-1">Program Duration (Auto-synced)</label>
-                <div id="bulkProgramDurationDisplay" class="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50 text-slate-700 font-medium">1 Year</div>
-            </div>
+        <div class="flex items-center gap-2 text-xs">
+            <span class="text-slate-500">Selected: <strong id="selectedCount" class="text-slate-900">0</strong></span>
+            <button type="button" onclick="selectAllVisible(true)" class="px-2 py-1 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50 rounded-lg cursor-pointer">Select All</button>
+            <button type="button" onclick="selectAllVisible(false)" class="px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer">Clear</button>
+            <button type="button" id="bulkRemoveBtn" onclick="removeSelectedNewNodes()" class="hidden px-2.5 py-1 text-[11px] font-semibold text-rose-600 bg-rose-50 hover:bg-rose-100 rounded-lg cursor-pointer">Remove Selected</button>
         </div>
+    </div>
 
-        <div class="flex items-center justify-between border-t border-slate-100 pt-4">
-            <h2 class="text-sm font-bold text-slate-900">Semesters &amp; Divisions</h2>
-            <button type="button" onclick="addBulkSemester()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
-                + Add Semester
-            </button>
-        </div>
-
-        <div id="bulkLoadingState" class="hidden p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-700 font-medium">
-            Loading academic structure...
-        </div>
-
-        <div id="bulkSemestersContainer" class="space-y-4"></div>
-
-        <div id="bulkPreviewBox" class="rounded-xl bg-slate-50 border border-slate-200 p-4 text-xs text-slate-700 space-y-1">
-            <div class="font-bold text-slate-900">Hierarchy Preview</div>
-            <div id="bulkPreviewSummary" class="text-slate-500">Add a semester above to preview new records.</div>
-            <div id="bulkPreviewTree" class="mt-2 space-y-1 text-slate-600"></div>
-        </div>
-
-        <div id="bulkFooterErrorBox" class="hidden p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
-        <div class="flex justify-end">
-            <button type="button" id="bulkSubmitBtn" onclick="submitBulkWizard()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer">
-                Save Changes
-            </button>
+    <!-- Main 2-Panel Layout: Tree + Details (with Semester-level Assignments) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <div class="lg:col-span-5 rounded-xl bg-white border border-slate-200/80 shadow-xs p-3 space-y-1 max-h-[72vh] overflow-y-auto text-sm" id="treeContainer"></div>
+        <div class="lg:col-span-7 rounded-xl bg-white border border-slate-200/80 shadow-xs p-5 max-h-[72vh] overflow-y-auto space-y-5" id="inspectorPanel">
+            <div class="text-sm text-slate-400 text-center py-8">Select any Department, Program, Semester, or Division in the tree to view or edit its details.</div>
         </div>
     </div>
 </div>
 
-<div id="unsavedConfirmModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-5 space-y-4">
-        <div class="space-y-1">
-            <h3 class="text-sm font-bold text-slate-900">Discard Unsaved Changes?</h3>
-            <p class="text-xs text-slate-600">Switching selection will discard your unsaved form changes.</p>
-        </div>
-        <div class="flex items-center justify-end gap-2">
-            <button type="button" onclick="cancelUnsavedSwitch()" class="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">Cancel</button>
-            <button type="button" onclick="confirmUnsavedSwitch()" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer">Continue</button>
-        </div>
-    </div>
-</div>
+{{ spreadsheet_data|json_script:"initial-spreadsheet-data" }}
 
-<script id="hierarchy-data" type="application/json">{{ hierarchy_json|safe }}</script>
 <script>
-var hierarchy = [];
-try {
-    hierarchy = JSON.parse(document.getElementById('hierarchy-data').textContent || '[]');
-} catch (e) {
-    hierarchy = [];
-}
-var bulkSemesters = [];
-var bulkSubjects = [];
-var currentProgramMaxSemesters = 12;
-var isDirty = false;
-var lastDeptId = '';
-var lastProgId = '';
-var loadRequestToken = 0;
-var allProgramOptions = Array.from(document.querySelectorAll('#bulkProgSelect option[data-dept]')).map(function (o) {
-    return { id: o.value, deptId: o.getAttribute('data-dept'), text: o.textContent.trim() };
-});
+var tree = [];
+var expanded = {}; // nodeId -> bool
+var selected = {}; // nodeId -> bool
+var activeNode = null; // { type, id }
+var undoStack = [];
+var redoStack = [];
+var searchQuery = '';
+var semesterSubjects = {};
+var programSubjects = {};
+var teachersList = [];
+var teacherSubjectsMap = {};
+var selectedSubjectIds = {};
+var newSeq = 1;
 
-document.addEventListener('DOMContentLoaded', function () {
-    var deptSel = document.getElementById('bulkDeptSelect');
-    if (deptSel && Array.isArray(hierarchy)) {
-        hierarchy.forEach(function (d) {
-            var opt = document.createElement('option');
-            opt.value = d.id;
-            opt.textContent = d.name + ' (' + d.code + ')';
-            deptSel.appendChild(opt);
-        });
-        if (typeof initSearchableSelects === 'function') initSearchableSelects();
+(function init() {
+    var raw = { departments: [], programs: [], semesters: [], divisions: [], semester_subjects: {}, program_subjects: {}, teachers: [], teacher_subjects: {} };
+    try {
+        raw = JSON.parse(document.getElementById('initial-spreadsheet-data').textContent || '{}');
+    } catch (e) {
+        console.error('Failed to parse initial tree data:', e);
     }
-    renderBulkSemesters();
-});
+    semesterSubjects = raw.semester_subjects || {};
+    programSubjects = raw.program_subjects || {};
+    teachersList = raw.teachers || [];
+    teacherSubjectsMap = raw.semester_teacher_subjects || {};
 
-var pendingSwitchAction = null;
-
-function openUnsavedConfirm(onConfirm, onCancel) {
-    pendingSwitchAction = { onConfirm: onConfirm, onCancel: onCancel };
-    var modal = document.getElementById('unsavedConfirmModal');
-    if (modal) modal.classList.remove('hidden');
-}
-
-function cancelUnsavedSwitch() {
-    var modal = document.getElementById('unsavedConfirmModal');
-    if (modal) modal.classList.add('hidden');
-    if (pendingSwitchAction && pendingSwitchAction.onCancel) pendingSwitchAction.onCancel();
-    pendingSwitchAction = null;
-}
-
-function confirmUnsavedSwitch() {
-    var modal = document.getElementById('unsavedConfirmModal');
-    if (modal) modal.classList.add('hidden');
-    if (pendingSwitchAction && pendingSwitchAction.onConfirm) pendingSwitchAction.onConfirm();
-    pendingSwitchAction = null;
-}
-
-function onBulkDeptChange() {
-    var deptSel = document.getElementById('bulkDeptSelect');
-    var deptId = deptSel.value;
-    if (isDirty && deptId !== lastDeptId) {
-        openUnsavedConfirm(
-            function () { applyBulkDeptChange(deptId); },
-            function () { deptSel.value = lastDeptId; }
-        );
-        return;
-    }
-    applyBulkDeptChange(deptId);
-}
-
-function applyBulkDeptChange(deptId) {
-    lastDeptId = deptId;
-    lastProgId = '';
-    isDirty = false;
-    bulkSemesters = [];
-
-    var progSel = document.getElementById('bulkProgSelect');
-    progSel.innerHTML = '<option value="">Select Program...</option>';
-    allProgramOptions.filter(function (p) { return p.deptId === deptId; }).forEach(function (p) {
-        var opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = p.text;
-        progSel.appendChild(opt);
+    var deptMap = {};
+    tree = (raw.departments || []).map(function (d) {
+        var obj = { id: String(d.id), name: d.name, code: d.code, _isNew: false, _dirty: false, programs: [] };
+        deptMap[obj.id] = obj;
+        return obj;
     });
-    var progInput = progSel.parentElement ? progSel.parentElement.querySelector('input[type="text"]') : null;
-    if (progInput) progInput.value = '';
-    renderBulkSemesters();
-}
 
-function onBulkProgChange() {
-    var progSel = document.getElementById('bulkProgSelect');
-    var progId = progSel.value;
-    if (isDirty && progId !== lastProgId) {
-        openUnsavedConfirm(
-            function () { applyBulkProgChange(progId); },
-            function () { progSel.value = lastProgId; }
-        );
-        return;
+    var progMap = {};
+    (raw.programs || []).forEach(function (p) {
+        var obj = { id: String(p.id), name: p.name, code: p.code, duration_years: p.duration_years || 2, _isNew: false, _dirty: false, semesters: [] };
+        progMap[obj.id] = obj;
+        var parent = deptMap[String(p.department_id)];
+        if (parent) parent.programs.push(obj);
+    });
+
+    var semMap = {};
+    (raw.semesters || []).forEach(function (s) {
+        var obj = { id: String(s.id), number: s.number, academic_year: s.academic_year || '2026-2027', _isNew: false, _dirty: false, divisions: [] };
+        semMap[obj.id] = obj;
+        var parent = progMap[String(s.program_id)];
+        if (parent) parent.semesters.push(obj);
+    });
+
+    (raw.divisions || []).forEach(function (div) {
+        var obj = { id: String(div.id), name: div.name, capacity: div.capacity || 60, _isNew: false, _dirty: false };
+        var parent = semMap[String(div.semester_id)];
+        if (parent) parent.divisions.push(obj);
+    });
+
+    renderAll();
+})();
+
+window.addEventListener('beforeunload', function (e) {
+    if (countPending() > 0) {
+        e.preventDefault();
+        e.returnValue = '';
     }
-    applyBulkProgChange(progId);
+});
+
+function pushSnapshot() {
+    undoStack.push(JSON.stringify(tree));
+    if (undoStack.length > 50) undoStack.shift();
+    redoStack = [];
+    updateToolbar();
 }
 
-function applyBulkProgChange(progId) {
-    lastProgId = progId;
-    isDirty = false;
-    if (!progId) {
-        bulkSemesters = [];
-        renderBulkSemesters();
-        return;
-    }
-    loadProgramHierarchy(progId);
+function undoChange() {
+    if (!undoStack.length) return;
+    redoStack.push(JSON.stringify(tree));
+    tree = JSON.parse(undoStack.pop());
+    renderAll();
 }
 
-function loadProgramHierarchy(progId) {
-    var loadingEl = document.getElementById('bulkLoadingState');
-    if (loadingEl) loadingEl.classList.remove('hidden');
-    var token = ++loadRequestToken;
-    fetch('?mode=bulk&action=load_program&program_id=' + encodeURIComponent(progId), {
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    })
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-            if (token !== loadRequestToken) return;
-            if (loadingEl) loadingEl.classList.add('hidden');
-            if (!data.success) {
-                bulkSemesters = [];
-                currentProgramMaxSemesters = 12;
-                renderBulkSemesters();
-                return;
-            }
-            currentProgramMaxSemesters = data.max_semesters || ((data.duration_years || 6) * 2);
-            var totalEl = document.getElementById('bulkTotalSemesters');
-            if (totalEl) totalEl.value = currentProgramMaxSemesters;
-            var durEl = document.getElementById('bulkProgramDurationDisplay');
-            if (durEl) durEl.textContent = (data.duration_years || 1) + ' Year(s)';
-            bulkSubjects = (data.subjects || []).map(function (sub) {
-                return {
-                    id: sub.id,
-                    name: sub.name,
-                    code: sub.code,
-                    type: sub.type || 'LECTURE',
-                    credits: sub.credits != null ? sub.credits : 3.0,
-                    weekly_lectures: sub.weekly_lectures != null ? sub.weekly_lectures : 3,
-                    weekly_practicals: sub.weekly_practicals != null ? sub.weekly_practicals : 0,
-                    duration_minutes: sub.duration_minutes != null ? sub.duration_minutes : 60
-                };
+function redoChange() {
+    if (!redoStack.length) return;
+    undoStack.push(JSON.stringify(tree));
+    tree = JSON.parse(redoStack.pop());
+    renderAll();
+}
+
+function countPending() {
+    var n = 0;
+    tree.forEach(function (d) {
+        if (d._isNew || d._dirty) n++;
+        d.programs.forEach(function (p) {
+            if (p._isNew || p._dirty) n++;
+            p.semesters.forEach(function (s) {
+                if (s._isNew || s._dirty) n++;
+                s.divisions.forEach(function (div) {
+                    if (div._isNew || div._dirty) n++;
+                });
             });
-            renderBulkSubjects();
-            bulkSemesters = (data.semesters || []).map(function (s) {
-                return {
-                    id: s.id,
-                    sem_mode: 'existing',
-                    sem_data: { number: s.number, academic_year: s.academic_year },
-                    subjects: (s.subjects || []).map(function (sub) {
-                        return {
-                            id: sub.id,
-                            name: sub.name,
-                            code: sub.code,
-                            type: sub.type || 'LECTURE',
-                            credits: sub.credits != null ? sub.credits : 3.0,
-                            weekly_lectures: sub.weekly_lectures != null ? sub.weekly_lectures : 3,
-                            weekly_practicals: sub.weekly_practicals != null ? sub.weekly_practicals : 0,
-                            duration_minutes: sub.duration_minutes != null ? sub.duration_minutes : 60
-                        };
-                    }),
-                    divisions: (s.divisions || []).map(function (d) {
-                        return {
-                            id: d.id,
-                            div_mode: 'existing',
-                            div_data: { name: d.name, capacity: d.capacity },
-                            batches: (d.batches || []).map(function (b) {
-                                return { id: b.id, name: b.name, capacity: b.capacity };
-                            })
-                        };
-                    })
-                };
-            });
-            isDirty = false;
-            renderBulkSemesters();
-        })
-        .catch(function () {
-            if (token !== loadRequestToken) return;
-            if (loadingEl) loadingEl.classList.add('hidden');
         });
+    });
+    return n;
 }
 
-function getAcademicYearStartNumber() {
-    var el = document.getElementById('bulkAcademicYearStart');
-    var raw = el ? el.value.trim().replace('–', '-') : '2026-2027';
-    var first = raw.split('-')[0].trim();
-    var yr = parseInt(first, 10);
-    return (!isNaN(yr) && first.length === 4) ? yr : 2026;
+function updateToolbar() {
+    document.getElementById('pendingChangesCount').textContent = countPending();
+    document.getElementById('undoBtn').disabled = undoStack.length === 0;
+    document.getElementById('redoBtn').disabled = redoStack.length === 0;
+    var selKeys = Object.keys(selected).filter(function (k) { return selected[k]; });
+    document.getElementById('selectedCount').textContent = selKeys.length;
+    document.getElementById('bulkRemoveBtn').classList.toggle('hidden', selKeys.length === 0);
 }
 
-function computeAcademicYear(semNum) {
-    var n = Math.max(1, parseInt(semNum, 10) || 1);
-    var offset = Math.floor((n - 1) / 2);
-    var startYr = getAcademicYearStartNumber() + offset;
-    return startYr + '-' + (startYr + 1);
+function toggleExpand(id) {
+    expanded[id] = !expanded[id];
+    renderTree();
 }
 
-function onAcademicYearStartChange() {
-    bulkSemesters.forEach(function (s) {
-        if (!s.manualAcademicYear) {
-            s.sem_data.academic_year = computeAcademicYear(s.sem_data.number);
+function expandAllNodes(val) {
+    tree.forEach(function (d) {
+        expanded[d.id] = val;
+        d.programs.forEach(function (p) {
+            expanded[p.id] = val;
+            p.semesters.forEach(function (s) { expanded[s.id] = val; });
+        });
+    });
+    renderTree();
+}
+
+function toggleSelect(id, checked) {
+    selected[id] = checked;
+    updateToolbar();
+}
+
+function selectAllVisible(val) {
+    selected = {};
+    if (val) {
+        tree.forEach(function (d) {
+            selected[d.id] = true;
+            if (expanded[d.id]) {
+                d.programs.forEach(function (p) {
+                    selected[p.id] = true;
+                    if (expanded[p.id]) {
+                        p.semesters.forEach(function (s) {
+                            selected[s.id] = true;
+                            if (expanded[s.id]) {
+                                s.divisions.forEach(function (div) { selected[div.id] = true; });
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+    renderTree();
+}
+
+function removeSelectedNewNodes() {
+    pushSnapshot();
+    tree = tree.filter(function (d) { return !(d._isNew && selected[d.id]); });
+    tree.forEach(function (d) {
+        d.programs = d.programs.filter(function (p) { return !(p._isNew && selected[p.id]); });
+        d.programs.forEach(function (p) {
+            p.semesters = p.semesters.filter(function (s) { return !(s._isNew && selected[s.id]); });
+            p.semesters.forEach(function (s) {
+                s.divisions = s.divisions.filter(function (div) { return !(div._isNew && selected[div.id]); });
+            });
+        });
+    });
+    selected = {};
+    renderAll();
+}
+
+function addDepartmentNode() {
+    pushSnapshot();
+    var id = 'new_dept_' + (newSeq++);
+    tree.unshift({ id: id, name: 'New Department', code: 'NEW', _isNew: true, _dirty: true, programs: [] });
+    expanded[id] = true;
+    activeNode = { type: 'dept', id: id };
+    renderAll();
+}
+
+function addProgramNode(deptId) {
+    pushSnapshot();
+    var d = tree.find(function (x) { return x.id === deptId; });
+    if (!d) return;
+    var id = 'new_prog_' + (newSeq++);
+    d.programs.push({ id: id, name: 'New Program', code: 'PRG', duration_years: 2, _isNew: true, _dirty: true, semesters: [] });
+    expanded[deptId] = true;
+    expanded[id] = true;
+    activeNode = { type: 'prog', id: id };
+    renderAll();
+}
+
+function addSemesterNode(progId) {
+    pushSnapshot();
+    var found = null;
+    tree.forEach(function (d) { d.programs.forEach(function (p) { if (p.id === progId) found = p; }); });
+    if (!found) return;
+    var nextNum = found.semesters.length ? (Math.max.apply(null, found.semesters.map(function (s) { return parseInt(s.number || 0, 10); })) + 1) : 1;
+    var id = 'new_sem_' + (newSeq++);
+    found.semesters.push({ id: id, number: nextNum, academic_year: '2026-2027', _isNew: true, _dirty: true, divisions: [] });
+    expanded[progId] = true;
+    expanded[id] = true;
+    activeNode = { type: 'sem', id: id };
+    renderAll();
+}
+
+function addDivisionNode(semId) {
+    pushSnapshot();
+    var found = null;
+    tree.forEach(function (d) { d.programs.forEach(function (p) { p.semesters.forEach(function (s) { if (s.id === semId) found = s; }); }); });
+    if (!found) return;
+    var nextChar = String.fromCharCode(65 + (found.divisions.length % 26));
+    var id = 'new_div_' + (newSeq++);
+    found.divisions.push({ id: id, name: nextChar, capacity: 60, _isNew: true, _dirty: true });
+    expanded[semId] = true;
+    activeNode = { type: 'div', id: id };
+    renderAll();
+}
+
+function selectNode(type, id) {
+    activeNode = { type: type, id: id };
+    selectedSubjectIds = {};
+    renderTree();
+    renderInspector();
+    renderAssignmentsPanel();
+}
+
+function onSearchInput(val) {
+    searchQuery = (val || '').trim().toLowerCase();
+    if (searchQuery) {
+        tree.forEach(function (d) {
+            var dMatch = (d.name + ' ' + d.code).toLowerCase().includes(searchQuery);
+            d.programs.forEach(function (p) {
+                var pMatch = (p.name + ' ' + p.code).toLowerCase().includes(searchQuery);
+                p.semesters.forEach(function (s) {
+                    var sMatch = ('semester ' + s.number + ' ' + s.academic_year).toLowerCase().includes(searchQuery);
+                    s.divisions.forEach(function (div) {
+                        var vMatch = ('div ' + div.name).toLowerCase().includes(searchQuery);
+                        if (vMatch) { expanded[d.id] = true; expanded[p.id] = true; expanded[s.id] = true; }
+                    });
+                    if (sMatch) { expanded[d.id] = true; expanded[p.id] = true; }
+                });
+                if (pMatch) { expanded[d.id] = true; }
+            });
+            if (dMatch) { expanded[d.id] = true; }
+        });
+    }
+    renderTree();
+}
+
+function esc(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function statusPill(obj) {
+    if (obj._isNew) return '<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">New</span>';
+    if (obj._dirty) return '<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-semibold">Modified</span>';
+    return '';
+}
+
+function renderAll() {
+    updateToolbar();
+    renderTree();
+    renderInspector();
+    renderAssignmentsPanel();
+}
+
+function renderTree() {
+    var container = document.getElementById('treeContainer');
+    var html = [];
+
+    tree.forEach(function (d) {
+        var dOpen = !!expanded[d.id];
+        var dActive = activeNode && activeNode.id === d.id ? 'bg-indigo-50/80 border-indigo-200' : 'border-transparent hover:bg-slate-50';
+        var dMatch = searchQuery && (d.name + ' ' + d.code).toLowerCase().includes(searchQuery) ? 'ring-1 ring-amber-300 bg-amber-50/40' : '';
+        html.push('<div class="rounded-lg border ' + dActive + ' ' + dMatch + ' px-2 py-1.5 flex items-center justify-between gap-2 text-xs">' +
+            '<div class="flex items-center gap-2 min-w-0">' +
+                '<input type="checkbox" ' + (selected[d.id] ? 'checked' : '') + ' onchange="toggleSelect(\'' + d.id + '\', this.checked)" class="rounded border-slate-300">' +
+                '<button type="button" onclick="toggleExpand(\'' + d.id + '\')" class="w-5 h-5 flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer">' + (dOpen ? '▾' : '▸') + '</button>' +
+                '<button type="button" onclick="selectNode(\'dept\',\'' + d.id + '\')" class="font-bold text-slate-900 truncate text-left cursor-pointer">' + esc(d.name || 'Untitled') + ' <span class="font-mono text-[11px] text-slate-400">(' + esc(d.code) + ')</span></button>' +
+                statusPill(d) +
+            '</div>' +
+            '<div class="flex items-center gap-2 flex-shrink-0">' +
+                '<span class="text-[11px] text-slate-400">' + d.programs.length + ' Prog</span>' +
+                '<button type="button" onclick="addProgramNode(\'' + d.id + '\')" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Program</button>' +
+            '</div>' +
+        '</div>');
+
+        if (dOpen) {
+            d.programs.forEach(function (p) {
+                var pOpen = !!expanded[p.id];
+                var pActive = activeNode && activeNode.id === p.id ? 'bg-indigo-50/80 border-indigo-200' : 'border-transparent hover:bg-slate-50';
+                var pMatch = searchQuery && (p.name + ' ' + p.code).toLowerCase().includes(searchQuery) ? 'ring-1 ring-amber-300 bg-amber-50/40' : '';
+                html.push('<div class="ml-6 pl-2 border-l border-slate-200 rounded-lg border ' + pActive + ' ' + pMatch + ' px-2 py-1.5 flex items-center justify-between gap-2 text-xs">' +
+                    '<div class="flex items-center gap-2 min-w-0">' +
+                        '<input type="checkbox" ' + (selected[p.id] ? 'checked' : '') + ' onchange="toggleSelect(\'' + p.id + '\', this.checked)" class="rounded border-slate-300">' +
+                        '<button type="button" onclick="toggleExpand(\'' + p.id + '\')" class="w-5 h-5 flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer">' + (pOpen ? '▾' : '▸') + '</button>' +
+                        '<button type="button" onclick="selectNode(\'prog\',\'' + p.id + '\')" class="font-semibold text-slate-800 truncate text-left cursor-pointer">' + esc(p.name || 'Untitled') + ' <span class="font-mono text-[11px] text-slate-400">(' + esc(p.code) + ')</span></button>' +
+                        statusPill(p) +
+                    '</div>' +
+                    '<div class="flex items-center gap-2 flex-shrink-0">' +
+                        '<span class="text-[11px] text-slate-400">' + p.semesters.length + ' Sem</span>' +
+                        '<button type="button" onclick="addSemesterNode(\'' + p.id + '\')" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Semester</button>' +
+                    '</div>' +
+                '</div>');
+
+                if (pOpen) {
+                    p.semesters.forEach(function (s) {
+                        var sOpen = !!expanded[s.id];
+                        var sActive = activeNode && activeNode.id === s.id ? 'bg-indigo-50/80 border-indigo-200' : 'border-transparent hover:bg-slate-50';
+                        var sMatch = searchQuery && ('semester ' + s.number + ' ' + s.academic_year).toLowerCase().includes(searchQuery) ? 'ring-1 ring-amber-300 bg-amber-50/40' : '';
+                        html.push('<div class="ml-12 pl-2 border-l border-slate-200 rounded-lg border ' + sActive + ' ' + sMatch + ' px-2 py-1.5 flex items-center justify-between gap-2 text-xs">' +
+                            '<div class="flex items-center gap-2 min-w-0">' +
+                                '<input type="checkbox" ' + (selected[s.id] ? 'checked' : '') + ' onchange="toggleSelect(\'' + s.id + '\', this.checked)" class="rounded border-slate-300">' +
+                                '<button type="button" onclick="toggleExpand(\'' + s.id + '\')" class="w-5 h-5 flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer">' + (sOpen ? '▾' : '▸') + '</button>' +
+                                '<button type="button" onclick="selectNode(\'sem\',\'' + s.id + '\')" class="font-medium text-slate-700 truncate text-left cursor-pointer">Semester ' + esc(s.number) + ' <span class="text-[11px] text-slate-400">(' + esc(s.academic_year) + ')</span></button>' +
+                                statusPill(s) +
+                            '</div>' +
+                            '<div class="flex items-center gap-2 flex-shrink-0">' +
+                                '<span class="text-[11px] text-slate-400">' + s.divisions.length + ' Div</span>' +
+                                '<button type="button" onclick="addDivisionNode(\'' + s.id + '\')" class="text-[11px] font-semibold text-indigo-600 hover:underline cursor-pointer">+ Division</button>' +
+                            '</div>' +
+                        '</div>');
+
+                        if (sOpen) {
+                            s.divisions.forEach(function (div) {
+                                var vActive = activeNode && activeNode.id === div.id ? 'bg-indigo-50/80 border-indigo-200' : 'border-transparent hover:bg-slate-50';
+                                var vMatch = searchQuery && ('div ' + div.name).toLowerCase().includes(searchQuery) ? 'ring-1 ring-amber-300 bg-amber-50/40' : '';
+                                html.push('<div class="ml-18 pl-2 border-l border-slate-200 rounded-lg border ' + vActive + ' ' + vMatch + ' px-2 py-1.5 flex items-center justify-between gap-2 text-xs" style="margin-left:4.5rem;">' +
+                                    '<div class="flex items-center gap-2 min-w-0">' +
+                                        '<input type="checkbox" ' + (selected[div.id] ? 'checked' : '') + ' onchange="toggleSelect(\'' + div.id + '\', this.checked)" class="rounded border-slate-300">' +
+                                        '<button type="button" onclick="selectNode(\'div\',\'' + div.id + '\')" class="font-semibold text-slate-800 truncate text-left cursor-pointer">Division ' + esc(div.name) + ' <span class="text-[11px] text-slate-400">· Strength ' + esc(div.capacity) + '</span></button>' +
+                                        statusPill(div) +
+                                    '</div>' +
+                                '</div>');
+                            });
+                        }
+                    });
+                }
+            });
         }
     });
-    if (bulkSemesters.length > 0) isDirty = true;
-    renderBulkSemesters();
+
+    container.innerHTML = html.length ? html.join('') : '<div class="py-8 text-center text-xs text-slate-400">No departments found.</div>';
 }
 
-function onTotalSemestersChange() {
-    var totalEl = document.getElementById('bulkTotalSemesters');
-    var total = Math.max(1, parseInt(totalEl ? totalEl.value : 2, 10) || 2);
-    currentProgramMaxSemesters = total;
-    var durYears = Math.max(1, Math.ceil(total / 2));
-    var durEl = document.getElementById('bulkProgramDurationDisplay');
-    if (durEl) durEl.textContent = durYears + ' Year(s)';
-    var warnEl = document.getElementById('totalSemWarning');
-    if (warnEl) warnEl.classList.toggle('hidden', total >= bulkSemesters.length);
-    while (bulkSemesters.length < total) {
-        var nextNum = bulkSemesters.length + 1;
-        bulkSemesters.push({
-            sem_mode: 'new',
-            sem_data: { number: nextNum, academic_year: computeAcademicYear(nextNum) },
-            divisions: [{ div_mode: 'new', div_data: { name: 'A', capacity: 60 }, batches: [] }]
-        });
+function findNodeContext(type, id) {
+    for (var i = 0; i < tree.length; i++) {
+        var d = tree[i];
+        if (type === 'dept' && d.id === id) return { node: d, breadcrumb: d.name };
+        for (var j = 0; j < d.programs.length; j++) {
+            var p = d.programs[j];
+            if (type === 'prog' && p.id === id) return { node: p, breadcrumb: d.name + ' › ' + p.name };
+            for (var k = 0; k < p.semesters.length; k++) {
+                var s = p.semesters[k];
+                if (type === 'sem' && s.id === id) return { node: s, breadcrumb: d.name + ' › ' + p.name + ' › Sem ' + s.number };
+                for (var m = 0; m < s.divisions.length; m++) {
+                    var div = s.divisions[m];
+                    if (type === 'div' && div.id === id) return { node: div, breadcrumb: d.name + ' › ' + p.name + ' › Sem ' + s.number + ' › Div ' + div.name };
+                }
+            }
+        }
     }
-    isDirty = true;
-    renderBulkSemesters();
+    return null;
 }
 
-function addBulkSubject() {
-    bulkSubjects.push({
-        name: '',
-        code: '',
-        type: 'LECTURE',
-        credits: 3.0,
-        weekly_lectures: 3,
-        weekly_practicals: 0,
-        duration_minutes: 60
-    });
-    isDirty = true;
-    renderBulkSubjects();
+function updateActiveField(field, val) {
+    if (!activeNode) return;
+    var ctx = findNodeContext(activeNode.type, activeNode.id);
+    if (!ctx) return;
+    pushSnapshot();
+    ctx.node[field] = val;
+    ctx.node._dirty = true;
+    updateToolbar();
+    renderTree();
 }
 
-function removeBulkSubject(idx) {
-    bulkSubjects.splice(idx, 1);
-    isDirty = true;
-    renderBulkSubjects();
-}
-
-function renderBulkSubjects() {
-    var list = document.getElementById('bulkSubjectsList');
-    var cnt = document.getElementById('bulkSubjectsCount');
-    if (cnt) cnt.textContent = bulkSubjects.length;
-    if (!list) return;
-    if (!bulkSubjects.length) {
-        list.innerHTML = '<div class="text-xs text-slate-400">No subjects added yet. Click "+ Add Subject" to add subjects.</div>';
+function renderInspector() {
+    var panel = document.getElementById('inspectorPanel');
+    if (!activeNode) {
+        panel.innerHTML = '<div class="text-xs text-slate-400 text-center py-8">Select any Department, Program, Semester, or Division in the tree to view or edit its details.</div>';
         return;
     }
-    list.innerHTML = bulkSubjects.map(function (sub, idx) {
-        return '<div class="grid grid-cols-2 sm:grid-cols-7 gap-2 items-center bg-white p-2.5 rounded-lg border border-slate-200">' +
-            '<input type="text" value="' + (sub.name || '') + '" placeholder="Subject Name" onchange="bulkSubjects[' + idx + '].name=this.value.trim();isDirty=true" class="col-span-2 px-2 py-1 text-xs border border-slate-300 rounded">' +
-            '<input type="text" value="' + (sub.code || '') + '" placeholder="Code" onchange="bulkSubjects[' + idx + '].code=this.value.trim();isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
-            '<select onchange="bulkSubjects[' + idx + '].type=this.value;isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
-                '<option value="LECTURE"' + (sub.type === 'LECTURE' ? ' selected' : '') + '>Lecture</option>' +
-                '<option value="PRACTICAL"' + (sub.type === 'PRACTICAL' ? ' selected' : '') + '>Practical</option>' +
-                '<option value="TUTORIAL"' + (sub.type === 'TUTORIAL' ? ' selected' : '') + '>Tutorial</option>' +
-            '</select>' +
-            '<input type="number" min="0" value="' + sub.weekly_lectures + '" title="Weekly Lectures" onchange="bulkSubjects[' + idx + '].weekly_lectures=parseInt(this.value||0,10);isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
-            '<input type="number" min="0" value="' + sub.weekly_practicals + '" title="Weekly Practicals" onchange="bulkSubjects[' + idx + '].weekly_practicals=parseInt(this.value||0,10);isDirty=true" class="px-2 py-1 text-xs border border-slate-300 rounded">' +
-            '<div class="flex items-center justify-end gap-1">' +
-                (sub.id ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold">Saved</span>' : '<button type="button" onclick="removeBulkSubject(' + idx + ')" class="text-rose-600 text-[11px] font-semibold">Remove</button>') +
-            '</div>' +
-        '</div>';
-    }).join('');
-}
-
-function addSemSubject(sIdx) {
-    if (!bulkSemesters[sIdx].subjects) bulkSemesters[sIdx].subjects = [];
-    bulkSemesters[sIdx].subjects.push({
-        name: '',
-        code: '',
-        type: 'LECTURE',
-        credits: 3.0,
-        weekly_lectures: 3,
-        weekly_practicals: 0,
-        duration_minutes: 60
-    });
-    isDirty = true;
-    renderBulkSemesters();
-}
-
-function assignExistingSemSubject(sIdx, subjId) {
-    if (!subjId) return;
-    if (!bulkSemesters[sIdx].subjects) bulkSemesters[sIdx].subjects = [];
-    if (bulkSemesters[sIdx].subjects.some(function (x) { return x.id === subjId; })) return;
-    var found = bulkSubjects.find(function (x) { return x.id === subjId; });
-    if (found) {
-        bulkSemesters[sIdx].subjects.push(Object.assign({}, found));
-        isDirty = true;
-        renderBulkSemesters();
-    }
-}
-
-function removeSemSubject(sIdx, subIdx) {
-    if (!bulkSemesters[sIdx].subjects) return;
-    bulkSemesters[sIdx].subjects.splice(subIdx, 1);
-    isDirty = true;
-    renderBulkSemesters();
-}
-
-function addBulkSemester() {
-    var nextNum = bulkSemesters.length + 1;
-    bulkSemesters.push({
-        sem_mode: 'new',
-        sem_data: { number: nextNum, academic_year: computeAcademicYear(nextNum) },
-        divisions: [{ div_mode: 'new', div_data: { name: 'A', capacity: 60 }, batches: [] }]
-    });
-    isDirty = true;
-    renderBulkSemesters();
-}
-
-function removeBulkSemester(sIdx) {
-    bulkSemesters.splice(sIdx, 1);
-    renderBulkSemesters();
-}
-
-function addBulkDivision(sIdx) {
-    var count = bulkSemesters[sIdx].divisions.length;
-    var letter = String.fromCharCode(65 + (count % 26));
-    bulkSemesters[sIdx].divisions.push({
-        div_mode: 'new',
-        div_data: { name: letter, capacity: 60 },
-        batches: []
-    });
-    renderBulkSemesters();
-}
-
-function removeBulkDivision(sIdx, dIdx) {
-    bulkSemesters[sIdx].divisions.splice(dIdx, 1);
-    renderBulkSemesters();
-}
-
-function redistributeBatchesEqual(sIdx, dIdx) {
-    var div = bulkSemesters[sIdx].divisions[dIdx];
-    var n = div.batches.length;
-    if (n === 0) return;
-    var total = parseInt(div.div_data.capacity || 0, 10);
-    var base = Math.floor(total / n);
-    var rem = total % n;
-    for (var i = 0; i < n; i++) {
-        div.batches[i].capacity = base + (i < rem ? 1 : 0);
-    }
-}
-
-function onDivCapChange(sIdx, dIdx, val) {
-    bulkSemesters[sIdx].divisions[dIdx].div_data.capacity = Math.max(1, parseInt(val || 1, 10));
-    redistributeBatchesEqual(sIdx, dIdx);
-    renderBulkSemesters();
-}
-
-function onBatchCapChange(sIdx, dIdx, bIdx, val) {
-    var div = bulkSemesters[sIdx].divisions[dIdx];
-    var total = parseInt(div.div_data.capacity || 0, 10);
-    var n = div.batches.length;
-    if (n <= 1) {
-        div.batches[0].capacity = total;
-        renderBulkSemesters();
+    var ctx = findNodeContext(activeNode.type, activeNode.id);
+    if (!ctx) {
+        panel.innerHTML = '<div class="text-xs text-slate-400 text-center py-8">Node not found.</div>';
         return;
     }
-    var edited = Math.max(1, Math.min(total - (n - 1), parseInt(val || 1, 10)));
-    div.batches[bIdx].capacity = edited;
-    var remaining = total - edited;
-    var others = n - 1;
-    var base = Math.floor(remaining / others);
-    var rem = remaining % others;
-    var k = 0;
-    for (var i = 0; i < n; i++) {
-        if (i === bIdx) continue;
-        div.batches[i].capacity = base + (k < rem ? 1 : 0);
-        k++;
-    }
-    renderBulkSemesters();
-}
-
-function addBulkBatch(sIdx, dIdx) {
-    var div = bulkSemesters[sIdx].divisions[dIdx];
-    var bCount = div.batches.length + 1;
-    div.batches.push({ name: 'B' + bCount, capacity: 0 });
-    redistributeBatchesEqual(sIdx, dIdx);
-    renderBulkSemesters();
-}
-
-function removeBulkBatch(sIdx, dIdx, bIdx) {
-    bulkSemesters[sIdx].divisions[dIdx].batches.splice(bIdx, 1);
-    redistributeBatchesEqual(sIdx, dIdx);
-    renderBulkSemesters();
-}
-
-function renderBulkSemesters() {
-    var container = document.getElementById('bulkSemestersContainer');
-    container.innerHTML = '';
-    bulkSemesters.forEach(function (sem, sIdx) {
-        var card = document.createElement('div');
-        card.className = 'rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/40';
-        var divThemes = [
-            { border: 'border-indigo-200 border-l-4 border-l-indigo-500', header: 'bg-indigo-50/70', badge: 'bg-indigo-100 text-indigo-800' },
-            { border: 'border-emerald-200 border-l-4 border-l-emerald-500', header: 'bg-emerald-50/70', badge: 'bg-emerald-100 text-emerald-800' },
-            { border: 'border-amber-200 border-l-4 border-l-amber-500', header: 'bg-amber-50/70', badge: 'bg-amber-100 text-amber-800' },
-            { border: 'border-violet-200 border-l-4 border-l-violet-500', header: 'bg-violet-50/70', badge: 'bg-violet-100 text-violet-800' }
-        ];
-        var divsHtml = sem.divisions.map(function (div, dIdx) {
-            var theme = divThemes[dIdx % divThemes.length];
-            var batchesHtml = div.batches.map(function (b, bIdx) {
-                return '<div class="flex items-center gap-2 mt-1.5">' +
-                    '<input type="text" value="' + b.name + '" onchange="bulkSemesters[' + sIdx + '].divisions[' + dIdx + '].batches[' + bIdx + '].name=this.value;renderBulkPreview()" class="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" placeholder="Batch">' +
-                    '<input type="number" min="1" value="' + b.capacity + '" onchange="onBatchCapChange(' + sIdx + ',' + dIdx + ',' + bIdx + ',this.value)" class="w-20 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white" placeholder="Cap">' +
-                    '<button type="button" onclick="removeBulkBatch(' + sIdx + ',' + dIdx + ',' + bIdx + ')" class="text-rose-600 text-xs font-semibold flex-shrink-0">Remove</button>' +
-                    '</div>';
-            }).join('');
-            var allocSum = div.batches.reduce(function (a, b) { return a + (parseInt(b.capacity || 0, 10)); }, 0);
-            var allocBadge = div.batches.length ? '<span class="text-[11px] font-semibold ' + (allocSum === div.div_data.capacity ? 'text-emerald-700' : 'text-rose-600') + '">Allocated: ' + allocSum + ' / ' + div.div_data.capacity + '</span>' : '';
-            var divLabel = (div.div_data.name || '').trim().toUpperCase() || String.fromCharCode(65 + (dIdx % 26));
-            return '<div class="rounded-xl bg-white border ' + theme.border + ' overflow-hidden">' +
-                '<div class="px-3.5 py-2 ' + theme.header + ' flex items-center justify-between gap-2 border-b border-slate-100">' +
-                    '<span class="px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wider ' + theme.badge + '">DIVISION ' + divLabel + '</span>' +
-                    '<button type="button" onclick="removeBulkDivision(' + sIdx + ',' + dIdx + ')" class="text-rose-600 text-xs font-semibold">Remove</button>' +
-                '</div>' +
-                '<div class="p-3.5 space-y-2.5">' +
-                    '<div class="flex items-center gap-2">' +
-                        '<input type="text" value="' + div.div_data.name + '" onchange="bulkSemesters[' + sIdx + '].divisions[' + dIdx + '].div_data.name=this.value;renderBulkSemesters()" class="flex-1 min-w-0 px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg" placeholder="Div (e.g. A)">' +
-                        '<input type="number" min="1" value="' + div.div_data.capacity + '" onchange="onDivCapChange(' + sIdx + ',' + dIdx + ',this.value)" class="w-24 px-3 py-2 text-xs border border-slate-300 rounded-lg" placeholder="Capacity">' +
-                    '</div>' +
-                    '<div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-1.5">' +
-                        '<div class="flex items-center justify-between gap-2">' +
-                            '<span class="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Practical Batches</span>' +
-                            '<div class="flex items-center gap-2">' +
-                                allocBadge +
-                                '<button type="button" onclick="addBulkBatch(' + sIdx + ',' + dIdx + ')" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-[11px] font-semibold">+ Add Batch</button>' +
-                            '</div>' +
-                        '</div>' +
-                        batchesHtml +
-                        '<div id="divErr_' + sIdx + '_' + dIdx + '" class="hidden mt-1.5 text-[11px] text-rose-600 font-medium"></div>' +
-                    '</div>' +
-                '</div>' +
+    var n = ctx.node;
+    var fieldsHtml = '';
+    if (activeNode.type === 'dept') {
+        fieldsHtml =
+            '<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Department Name</label><input type="text" value="' + esc(n.name) + '" onchange="updateActiveField(\'name\', this.value)" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"></div>' +
+            '<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Department Code</label><input type="text" value="' + esc(n.code) + '" onchange="updateActiveField(\'code\', this.value)" class="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"></div>';
+    } else if (activeNode.type === 'prog') {
+        fieldsHtml =
+            '<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Program Name</label><input type="text" value="' + esc(n.name) + '" onchange="updateActiveField(\'name\', this.value)" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"></div>' +
+            '<div class="grid grid-cols-2 gap-3">' +
+                '<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Program Code</label><input type="text" value="' + esc(n.code) + '" onchange="updateActiveField(\'code\', this.value)" class="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"></div>' +
+                '<div><label class="block text-[11px] font-semibold text-slate-600 mb-1">Duration (Years)</label><input type="number" min="1" max="10" value="' + esc(n.duration_years) + '" onchange="updateActiveField(\'duration_years\', parseInt(this.value||1,10))" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"></div>' +
             '</div>';
+    } else if (activeNode.type === 'sem') {
+        var subjs = semesterSubjects[n.id] || [];
+        var progId = findParentProgramId(n.id);
+        var availProgs = (programSubjects[progId] || []).filter(function (ps) {
+            return !subjs.some(function (ss) { return ss.id === ps.id; });
+        });
+        var existingOpts = '<option value="">Select existing subject...</option>' + availProgs.map(function (ps) {
+            return '<option value="' + esc(ps.id) + '">' + esc(ps.code) + ' - ' + esc(ps.name) + '</option>';
         }).join('');
 
-        card.id = 'semCard_' + sIdx;
-        card.innerHTML =
-            '<div class="flex flex-wrap items-center justify-between gap-2">' +
-                '<div class="flex items-center gap-2">' +
-                    '<span class="text-xs font-bold text-slate-800">Semester</span>' +
-                    '<input type="number" min="1" max="' + currentProgramMaxSemesters + '" value="' + sem.sem_data.number + '" onchange="bulkSemesters[' + sIdx + '].sem_data.number=parseInt(this.value||1,10);if(!bulkSemesters[' + sIdx + '].manualAcademicYear){bulkSemesters[' + sIdx + '].sem_data.academic_year=computeAcademicYear(bulkSemesters[' + sIdx + '].sem_data.number);}isDirty=true;renderBulkSemesters()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-20">' +
-                    '<input type="text" value="' + sem.sem_data.academic_year + '" onchange="bulkSemesters[' + sIdx + '].sem_data.academic_year=this.value.trim();bulkSemesters[' + sIdx + '].manualAcademicYear=true;isDirty=true;renderBulkPreview()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white w-28" placeholder="2026-2027">' +
+        var currRowsHtml = subjs.length ? subjs.map(function (s) {
+            return '<tr class="hover:bg-slate-50/60">' +
+                '<td class="py-2 px-2.5 font-medium text-slate-800"><span class="font-mono text-xs text-indigo-600">' + esc(s.code) + '</span> ' + esc(s.name) + '</td>' +
+                '<td class="py-2 px-2"><input type="number" min="0" id="lec_' + s.id + '" value="' + esc(s.weekly_lectures) + '" class="w-16 px-2 py-1 text-xs border border-slate-300 rounded-md"></td>' +
+                '<td class="py-2 px-2"><input type="number" min="0" id="prac_' + s.id + '" value="' + esc(s.weekly_practicals) + '" class="w-16 px-2 py-1 text-xs border border-slate-300 rounded-md"></td>' +
+                '<td class="py-2 px-2 text-right whitespace-nowrap space-x-2">' +
+                    '<button type="button" onclick="saveSubjectReqs(\'' + n.id + '\',\'' + s.id + '\')" class="text-xs font-semibold text-indigo-600 hover:underline cursor-pointer">Save</button>' +
+                    '<button type="button" onclick="confirmRemoveSubject(\'' + n.id + '\',\'' + s.id + '\',\'' + esc(s.code) + '\')" class="text-xs font-semibold text-rose-600 hover:underline cursor-pointer">Remove</button>' +
+                '</td>' +
+            '</tr>';
+        }).join('') : '<tr><td colspan="4" class="py-4 text-center text-slate-400 text-xs">No subjects in this semester curriculum yet.</td></tr>';
+
+        var assigned = teacherSubjectsMap[n.id] || {};
+        var rowsHtml = subjs.length ? subjs.map(function (s) {
+            var curTid = assigned[s.id] || '';
+            var rowOpts = '<option value="">— Select Teacher —</option>' + teachersList.map(function (t) {
+                return '<option value="' + esc(t.id) + '"' + (String(t.id) === String(curTid) ? ' selected' : '') + '>' + esc(t.name) + ' (' + esc(t.code) + ')</option>';
+            }).join('');
+            return '<tr class="hover:bg-slate-50/60">' +
+                '<td class="py-2.5 px-3 font-medium text-slate-800"><span class="font-mono text-xs text-indigo-600">' + esc(s.code) + '</span> ' + esc(s.name) + '</td>' +
+                '<td class="py-2.5 px-3"><select onchange="setSemesterSubjectTeacher(\'' + n.id + '\',\'' + s.id + '\', this.value)" class="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white">' + rowOpts + '</select></td>' +
+            '</tr>';
+        }).join('') : '<tr><td colspan="2" class="py-4 text-center text-slate-400 text-xs">Add subjects to the Curriculum above to assign teachers.</td></tr>';
+
+        fieldsHtml =
+            '<div class="grid grid-cols-2 gap-4">' +
+                '<div><label class="block text-xs font-semibold text-slate-600 mb-1">Semester Number</label><input type="number" min="1" max="12" value="' + esc(n.number) + '" onchange="updateActiveField(\'number\', parseInt(this.value||1,10))" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"></div>' +
+                '<div><label class="block text-xs font-semibold text-slate-600 mb-1">Academic Year</label><input type="text" value="' + esc(n.academic_year) + '" onchange="updateActiveField(\'academic_year\', this.value)" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"></div>' +
+            '</div>' +
+            (n._isNew ? '' : (
+            '<div class="pt-4 border-t border-slate-200 space-y-3">' +
+                '<div class="flex flex-wrap items-center justify-between gap-2">' +
+                    '<h3 class="text-sm font-bold text-slate-900">1. Curriculum</h3>' +
+                    '<button type="button" onclick="document.getElementById(\'newSubjForm\').classList.toggle(\'hidden\')" class="text-xs font-semibold text-indigo-600 hover:underline cursor-pointer">+ New Subject</button>' +
                 '</div>' +
                 '<div class="flex items-center gap-2">' +
-                    '<button type="button" onclick="addBulkDivision(' + sIdx + ')" class="px-2.5 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold">+ Add Division</button>' +
-                    '<button type="button" onclick="removeBulkSemester(' + sIdx + ')" class="text-rose-600 text-xs font-semibold">Remove</button>' +
+                    '<select id="addExistingSubjSel" class="flex-1 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' + existingOpts + '</select>' +
+                    '<button type="button" onclick="addExistingSubjectToSem(\'' + n.id + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer">Add Subject</button>' +
+                '</div>' +
+                '<div id="newSubjForm" class="hidden p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-2">' +
+                    '<input type="text" id="newSubjCode" placeholder="Code (e.g. CS04)" class="px-2.5 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white">' +
+                    '<input type="text" id="newSubjName" placeholder="Subject Name" class="sm:col-span-2 px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white">' +
+                    '<button type="button" onclick="createNewSubjectForSem(\'' + n.id + '\')" class="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold cursor-pointer">Create &amp; Add</button>' +
+                '</div>' +
+                '<div class="overflow-x-auto border border-slate-200 rounded-xl">' +
+                    '<table class="w-full text-left border-collapse">' +
+                        '<thead class="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase"><tr><th class="py-2 px-2.5">Subject</th><th class="py-2 px-2">Lec/Wk</th><th class="py-2 px-2">Prac/Wk</th><th class="py-2 px-2 text-right">Actions</th></tr></thead>' +
+                        '<tbody class="divide-y divide-slate-100 text-xs">' + currRowsHtml + '</tbody>' +
+                    '</table>' +
                 '</div>' +
             '</div>' +
-            '<div id="semErr_' + sIdx + '" class="' + (sem.sem_data.number > currentProgramMaxSemesters || sem.sem_data.number < 1 ? '' : 'hidden ') + 'text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-medium">' +
-                (sem.sem_data.number > currentProgramMaxSemesters ? ('Semester number (' + sem.sem_data.number + ') cannot exceed the maximum of ' + currentProgramMaxSemesters + ' for this Program.') : (sem.sem_data.number < 1 ? 'Semester number must be at least 1.' : '')) +
-            '</div>' +
-            '<div class="grid grid-cols-1 md:grid-cols-2 gap-3">' + divsHtml + '</div>';
-        container.appendChild(card);
-    });
-    var submitBtn = document.getElementById('bulkSubmitBtn');
-    if (submitBtn) {
-        var hasSemErr = bulkSemesters.some(function (s) {
-            return s.sem_data.number > currentProgramMaxSemesters || s.sem_data.number < 1;
-        });
-        submitBtn.disabled = hasSemErr;
-        submitBtn.classList.toggle('opacity-50', hasSemErr);
-        submitBtn.classList.toggle('cursor-not-allowed', hasSemErr);
+            '<div class="pt-4 border-t border-slate-200">' +
+                '<div class="flex items-center justify-between gap-2 mb-3">' +
+                    '<div><h3 class="text-sm font-bold text-slate-900">2. Semester-Level Subject–Teacher Assignments</h3><p class="text-xs text-slate-500">Shared across all divisions of this semester · ' + esc(n.academic_year) + '</p></div>' +
+                    '<button type="button" id="saveSemAssignmentsBtn" onclick="saveSemesterAssignments(\'' + n.id + '\')" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">Save Assignments</button>' +
+                '</div>' +
+                '<div class="overflow-x-auto border border-slate-200 rounded-xl">' +
+                    '<table class="w-full text-left border-collapse">' +
+                        '<thead class="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase"><tr><th class="py-2.5 px-3">Subject</th><th class="py-2.5 px-3">Assigned Teacher</th></tr></thead>' +
+                        '<tbody class="divide-y divide-slate-100 text-sm">' + rowsHtml + '</tbody>' +
+                    '</table>' +
+                '</div>' +
+            '</div>'));
+    } else if (activeNode.type === 'div') {
+        fieldsHtml =
+            '<div class="grid grid-cols-2 gap-4">' +
+                '<div><label class="block text-xs font-semibold text-slate-600 mb-1">Division Name</label><input type="text" value="' + esc(n.name) + '" onchange="updateActiveField(\'name\', this.value)" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"></div>' +
+                '<div><label class="block text-xs font-semibold text-slate-600 mb-1">Student Strength</label><input type="number" min="1" value="' + esc(n.capacity) + '" onchange="updateActiveField(\'capacity\', parseInt(this.value||1,10))" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"></div>' +
+            '</div>';
     }
-    renderBulkPreview();
+
+    panel.innerHTML =
+        '<div class="text-[11px] font-semibold text-slate-400 mb-2">' + esc(ctx.breadcrumb) + '</div>' +
+        '<div class="space-y-3">' + fieldsHtml + '</div>';
 }
 
-function renderBulkPreview() {
-    var summary = document.getElementById('bulkPreviewSummary');
-    var tree = document.getElementById('bulkPreviewTree');
-    if (!bulkSemesters.length) {
-        summary.textContent = 'Add a semester above to preview new records.';
-        tree.innerHTML = '';
-        return;
+function findDivisionContext(divId) {
+    for (var i = 0; i < tree.length; i++) {
+        var d = tree[i];
+        for (var j = 0; j < d.programs.length; j++) {
+            var p = d.programs[j];
+            for (var k = 0; k < p.semesters.length; k++) {
+                var s = p.semesters[k];
+                for (var m = 0; m < s.divisions.length; m++) {
+                    if (s.divisions[m].id === divId) {
+                        return { dept: d, prog: p, sem: s, div: s.divisions[m] };
+                    }
+                }
+            }
+        }
     }
-    var divCount = bulkSemesters.reduce(function (acc, s) { return acc + s.divisions.length; }, 0);
-    var batchCount = bulkSemesters.reduce(function (acc, s) {
-        return acc + s.divisions.reduce(function (bAcc, d) { return bAcc + d.batches.length; }, 0);
-    }, 0);
-    summary.textContent = 'New Semesters: ' + bulkSemesters.length + ' | New Divisions: ' + divCount + ' | New Practical Batches: ' + batchCount;
-    tree.innerHTML = bulkSemesters.map(function (s) {
-        var dList = s.divisions.map(function (d) { return d.div_data.name; }).join(', ');
-        return '<div><strong>Semester ' + s.sem_data.number + ' (' + s.sem_data.academic_year + '):</strong> ' + (dList || 'No divisions') + '</div>';
-    }).join('');
+    return null;
 }
 
-function formatBulkErrors(errObj) {
-    if (!errObj) return 'Validation failed.';
-    if (typeof errObj === 'string') return errObj;
-    var msgs = [];
-    Object.keys(errObj).forEach(function (k) {
-        var val = errObj[k];
-        if (typeof val === 'string') {
-            msgs.push(val);
-        } else if (Array.isArray(val)) {
-            msgs.push(val.join(' '));
-        } else if (val && typeof val === 'object') {
-            Object.keys(val).forEach(function (subK) {
-                var subVal = val[subK];
-                if (Array.isArray(subVal)) msgs.push(subVal.join(' '));
-                else if (typeof subVal === 'string') msgs.push(subVal);
-            });
+function toggleSubjectSelect(subjId, checked) {
+    selectedSubjectIds[subjId] = checked;
+}
+
+function applyBulkTeacherToSelected() {
+    var sel = document.getElementById('bulkTeacherSelect');
+    if (!sel || !activeNode || activeNode.type !== 'div') return;
+    var ctx = findDivisionContext(activeNode.id);
+    if (!ctx) return;
+    var key = ctx.div.id + '|' + (ctx.sem.academic_year || '');
+    if (!teacherSubjectsMap[key]) teacherSubjectsMap[key] = {};
+    var tid = sel.value;
+    Object.keys(selectedSubjectIds).forEach(function (sid) {
+        if (selectedSubjectIds[sid]) {
+            teacherSubjectsMap[key][sid] = tid;
         }
     });
-    return msgs.join(' ') || 'Validation failed.';
+    renderAssignmentsPanel();
 }
 
-function submitBulkWizard() {
-    var errBox = document.getElementById('bulkErrorBox');
+function setDivisionSubjectTeacher(subjId, teacherId) {
+    if (!activeNode || activeNode.type !== 'div') return;
+    var ctx = findDivisionContext(activeNode.id);
+    if (!ctx) return;
+    var key = ctx.div.id + '|' + (ctx.sem.academic_year || '');
+    if (!teacherSubjectsMap[key]) teacherSubjectsMap[key] = {};
+    teacherSubjectsMap[key][subjId] = teacherId;
+}
+
+function saveDivisionAssignments() {
+    if (!activeNode || activeNode.type !== 'div') return;
+    var ctx = findDivisionContext(activeNode.id);
+    if (!ctx) return;
+    var subjs = semesterSubjects[ctx.sem.id] || [];
+    var key = ctx.div.id + '|' + (ctx.sem.academic_year || '');
+    var assigned = teacherSubjectsMap[key] || {};
+    var payloadAssignments = subjs.map(function (s) {
+        return { subject_id: s.id, teacher_id: assigned[s.id] || '' };
+    });
+
     var okBox = document.getElementById('bulkSuccessBox');
-    errBox.classList.add('hidden');
+    var errBox = document.getElementById('bulkErrorBox');
     okBox.classList.add('hidden');
+    errBox.classList.add('hidden');
+    var btn = document.getElementById('saveAssignmentsBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]');
 
-    var deptId = document.getElementById('bulkDeptSelect').value;
-    var progId = document.getElementById('bulkProgSelect').value;
-    if (!deptId || !progId || !bulkSemesters.length) {
-        errBox.textContent = 'Please select a Department, Program, and add at least one Semester.';
-        errBox.classList.remove('hidden');
-        return;
-    }
-
-    var btn = document.getElementById('bulkSubmitBtn');
-    btn.disabled = true;
-    var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
-
-    fetch("{% url 'staff:academic_structure_create' %}", {
+    fetch('{% url "staff:academic_structure_create" %}', {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'X-CSRFToken': csrf ? csrf.value : ''
-        },
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ? csrf.value : '' },
         body: JSON.stringify({
-            dept_mode: 'select',
-            dept_id: deptId,
-            prog_mode: 'select',
-            prog_id: progId,
-            total_semesters: document.getElementById('bulkTotalSemesters') ? document.getElementById('bulkTotalSemesters').value : null,
-            academic_year_start: document.getElementById('bulkAcademicYearStart').value.trim(),
-            semesters: bulkSemesters
+            mode: 'save_assignments',
+            division_id: ctx.div.id,
+            academic_year: ctx.sem.academic_year || '',
+            assignments: payloadAssignments
         })
     })
     .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
     .then(function (res) {
-        btn.disabled = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Assignments'; }
         if (res.ok && res.data.success) {
-            isDirty = false;
-            var c = res.data.created || { semesters: 0, divisions: 0, batches: 0 };
-            var u = res.data.updated || { semesters: 0, divisions: 0, batches: 0 };
-            okBox.textContent = 'Saved! Created: ' + c.semesters + ' semester(s), ' + c.divisions + ' division(s), ' + c.batches + ' batch(es). Updated: ' + u.semesters + ' semester(s), ' + u.divisions + ' division(s), ' + u.batches + ' batch(es).';
+            if (res.data.teacher_subjects) {
+                teacherSubjectsMap[key] = res.data.teacher_subjects;
+            }
+            renderAssignmentsPanel();
+            okBox.textContent = 'Saved teacher assignments for Division ' + ctx.div.name + ' (' + ctx.sem.academic_year + ').';
             okBox.classList.remove('hidden');
-            if (progId) loadProgramHierarchy(progId);
         } else {
-            var errs = res.data.errors || {};
-            var unmapped = [];
-            var firstErrEl = null;
-            document.querySelectorAll('[id^="semErr_"],[id^="divErr_"]').forEach(function (el) {
-                el.classList.add('hidden');
-                el.textContent = '';
-            });
-            var footerErr = document.getElementById('bulkFooterErrorBox');
-            if (footerErr) footerErr.classList.add('hidden');
-
-            Object.keys(errs).forEach(function (key) {
-                var msg = formatBulkErrors(errs[key]);
-                var mDiv = key.match(/^semester_(\d+)_div_(\d+)(?:_batches|_batch_\d+)?$/);
-                var mSem = key.match(/^semester_(\d+)$/);
-                if (mDiv) {
-                    var divErrEl = document.getElementById('divErr_' + mDiv[1] + '_' + mDiv[2]);
-                    if (divErrEl) {
-                        divErrEl.textContent = msg;
-                        divErrEl.classList.remove('hidden');
-                        if (!firstErrEl) firstErrEl = divErrEl;
-                        return;
-                    }
-                } else if (mSem) {
-                    var semErrEl = document.getElementById('semErr_' + mSem[1]);
-                    if (semErrEl) {
-                        semErrEl.textContent = msg;
-                        semErrEl.classList.remove('hidden');
-                        if (!firstErrEl) firstErrEl = document.getElementById('semCard_' + mSem[1]) || semErrEl;
-                        return;
-                    }
-                }
-                unmapped.push(msg);
-            });
-
-            if (unmapped.length && footerErr) {
-                footerErr.textContent = unmapped.join(' ');
-                footerErr.classList.remove('hidden');
-                if (!firstErrEl) firstErrEl = footerErr;
-            }
-            if (firstErrEl && typeof firstErrEl.scrollIntoView === 'function') {
-                firstErrEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            }
+            errBox.textContent = (res.data && res.data.error) || 'Failed to save assignments.';
+            errBox.classList.remove('hidden');
         }
     })
-    .catch(function () {
-        btn.disabled = false;
-        errBox.textContent = 'Network error while creating bulk structure.';
+    .catch(function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Assignments'; }
+        errBox.textContent = (err && err.message) ? err.message : 'Unable to reach server.';
         errBox.classList.remove('hidden');
     });
 }
 
-function toggleInlineDept(show) {
-    document.getElementById('inlineDeptBox').classList.toggle('hidden', !show);
-    document.getElementById('inlineDeptErr').classList.add('hidden');
-}
-
-function toggleInlineProg(show) {
-    document.getElementById('inlineProgBox').classList.toggle('hidden', !show);
-    document.getElementById('inlineProgErr').classList.add('hidden');
-}
-
-function createInlineDept() {
-    var name = document.getElementById('inlineDeptName').value.trim();
-    var code = document.getElementById('inlineDeptCode').value.trim();
-    var err = document.getElementById('inlineDeptErr');
-    if (!name || !code) {
-        err.textContent = 'Department name and code are required.';
-        err.classList.remove('hidden');
-        return;
-    }
-    var btn = document.getElementById('inlineDeptSaveBtn');
-    btn.disabled = true;
-    var fd = new FormData();
-    fd.append('name', name);
-    fd.append('code', code);
-    var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
-    fetch("{% url 'staff:academic_department_create' %}", {
-        method: 'POST',
-        headers: { 'X-CSRFToken': csrf ? csrf.value : '' },
-        body: fd
-    }).then(function (r) {
-        btn.disabled = false;
-        if (r.ok) {
-            window.location.reload();
-        } else {
-            err.textContent = 'Unable to create department (check for duplicate code).';
-            err.classList.remove('hidden');
+function findParentProgramId(semId) {
+    for (var i = 0; i < tree.length; i++) {
+        for (var j = 0; j < tree[i].programs.length; j++) {
+            var p = tree[i].programs[j];
+            if (p.semesters.some(function (s) { return s.id === semId; })) return p.id;
         }
-    }).catch(function () {
-        btn.disabled = false;
-        err.textContent = 'Network error.';
-        err.classList.remove('hidden');
+    }
+    return '';
+}
+
+function postCurriculumAction(semId, bodyObj, okMsg) {
+    var okBox = document.getElementById('bulkSuccessBox');
+    var errBox = document.getElementById('bulkErrorBox');
+    okBox.classList.add('hidden');
+    errBox.classList.add('hidden');
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]');
+    var progId = findParentProgramId(semId);
+    fetch('{% url "staff:academic_structure_create" %}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ? csrf.value : '' },
+        body: JSON.stringify(Object.assign({ mode: 'curriculum_action', semester_id: semId }, bodyObj))
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+        if (res.ok && res.data.success) {
+            semesterSubjects[semId] = res.data.semester_subjects || [];
+            if (progId && res.data.program_subjects) programSubjects[progId] = res.data.program_subjects;
+            renderInspector();
+            okBox.textContent = okMsg;
+            okBox.classList.remove('hidden');
+        } else {
+            errBox.textContent = (res.data && res.data.error) || 'Curriculum update failed.';
+            errBox.classList.remove('hidden');
+        }
+    })
+    .catch(function (err) {
+        errBox.textContent = (err && err.message) ? err.message : 'Unable to reach server.';
+        errBox.classList.remove('hidden');
     });
 }
 
-function createInlineProg() {
-    var deptId = document.getElementById('bulkDeptSelect').value;
-    var name = document.getElementById('inlineProgName').value.trim();
-    var code = document.getElementById('inlineProgCode').value.trim();
-    var dur = document.getElementById('inlineProgDur').value || '2';
-    var err = document.getElementById('inlineProgErr');
-    if (!deptId || !name || !code) {
-        err.textContent = 'Select a Department and enter Program name & code.';
-        err.classList.remove('hidden');
-        return;
-    }
-    var btn = document.getElementById('inlineProgSaveBtn');
-    btn.disabled = true;
-    var fd = new FormData();
-    fd.append('department', deptId);
-    fd.append('name', name);
-    fd.append('code', code);
-    fd.append('duration_years', dur);
-    var csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
-    fetch("{% url 'staff:academic_program_create' %}", {
-        method: 'POST',
-        headers: { 'X-CSRFToken': csrf ? csrf.value : '' },
-        body: fd
-    }).then(function (r) {
-        btn.disabled = false;
-        if (r.ok) {
-            window.location.reload();
-        } else {
-            err.textContent = 'Unable to create program (check for duplicate code).';
-            err.classList.remove('hidden');
+function addExistingSubjectToSem(semId) {
+    var sel = document.getElementById('addExistingSubjSel');
+    if (!sel || !sel.value) return;
+    postCurriculumAction(semId, { action: 'add_existing', subject_id: sel.value }, 'Subject added to semester curriculum.');
+}
+
+function createNewSubjectForSem(semId) {
+    var code = (document.getElementById('newSubjCode').value || '').trim();
+    var name = (document.getElementById('newSubjName').value || '').trim();
+    postCurriculumAction(semId, { action: 'create_new', code: code, name: name, weekly_lectures: 4, weekly_practicals: 0 }, 'New subject created and added to semester.');
+}
+
+function saveSubjectReqs(semId, subjId) {
+    var lec = document.getElementById('lec_' + subjId);
+    var prac = document.getElementById('prac_' + subjId);
+    postCurriculumAction(semId, {
+        action: 'update_subject',
+        subject_id: subjId,
+        weekly_lectures: lec ? lec.value : 0,
+        weekly_practicals: prac ? prac.value : 0
+    }, 'Subject requirements updated.');
+}
+
+function confirmRemoveSubject(semId, subjId, code) {
+    showGlobalConfirmModal({
+        title: 'Remove Subject from Semester?',
+        message: 'Remove ' + code + ' from this semester curriculum? The master subject record will be preserved.',
+        confirmText: 'Remove',
+        isDanger: true,
+        onConfirm: function () {
+            postCurriculumAction(semId, { action: 'remove_from_semester', subject_id: subjId }, 'Subject removed from semester.');
         }
-    }).catch(function () {
+    });
+}
+
+function setSemesterSubjectTeacher(semId, subjId, teacherId) {
+    if (!teacherSubjectsMap[semId]) teacherSubjectsMap[semId] = {};
+    teacherSubjectsMap[semId][subjId] = teacherId;
+}
+
+function saveSemesterAssignments(semId) {
+    var ctx = findNodeContext('sem', semId);
+    if (!ctx) return;
+    var subjs = semesterSubjects[semId] || [];
+    var assigned = teacherSubjectsMap[semId] || {};
+    var payloadAssignments = subjs.map(function (s) {
+        return { subject_id: s.id, teacher_id: assigned[s.id] || '' };
+    });
+
+    var okBox = document.getElementById('bulkSuccessBox');
+    var errBox = document.getElementById('bulkErrorBox');
+    okBox.classList.add('hidden');
+    errBox.classList.add('hidden');
+    var btn = document.getElementById('saveSemAssignmentsBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]');
+
+    fetch('{% url "staff:academic_structure_create" %}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ? csrf.value : '' },
+        body: JSON.stringify({
+            mode: 'save_assignments',
+            semester_id: semId,
+            academic_year: ctx.node.academic_year || '',
+            assignments: payloadAssignments
+        })
+    })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, data: d }; }); })
+    .then(function (res) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Assignments'; }
+        if (res.ok && res.data.success) {
+            if (res.data.teacher_subjects) {
+                teacherSubjectsMap[semId] = res.data.teacher_subjects;
+            }
+            renderInspector();
+            okBox.textContent = 'Saved teacher assignments for Semester ' + ctx.node.number + ' (' + ctx.node.academic_year + ').';
+            okBox.classList.remove('hidden');
+        } else {
+            errBox.textContent = (res.data && res.data.error) || 'Failed to save assignments.';
+            errBox.classList.remove('hidden');
+        }
+    })
+    .catch(function (err) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Assignments'; }
+        errBox.textContent = (err && err.message) ? err.message : 'Unable to reach server.';
+        errBox.classList.remove('hidden');
+    });
+}
+
+function renderAssignmentsPanel() {}
+
+function formatErr(val) {
+    if (typeof val === 'string') return val;
+    if (Array.isArray(val)) return val.join(', ');
+    if (val && typeof val === 'object') {
+        return Object.keys(val).map(function (k) { return k + ': ' + formatErr(val[k]); }).join(' | ');
+    }
+    return 'Invalid value';
+}
+
+function saveAllTreeChanges() {
+    var btn = document.getElementById('saveAllBtn');
+    var okBox = document.getElementById('bulkSuccessBox');
+    var errBox = document.getElementById('bulkErrorBox');
+    okBox.classList.add('hidden');
+    errBox.classList.add('hidden');
+
+    var departments = [], programs = [], semesters = [], divisions = [];
+    tree.forEach(function (d) {
+        departments.push({ id: d.id, name: d.name, code: d.code, _dirty: d._dirty });
+        d.programs.forEach(function (p) {
+            programs.push({ id: p.id, name: p.name, code: p.code, department_id: d.id, duration_years: p.duration_years, _dirty: p._dirty });
+            p.semesters.forEach(function (s) {
+                semesters.push({ id: s.id, number: s.number, program_id: p.id, academic_year: s.academic_year, _dirty: s._dirty });
+                s.divisions.forEach(function (div) {
+                    divisions.push({ id: div.id, name: div.name, semester_id: s.id, capacity: div.capacity, _dirty: div._dirty });
+                });
+            });
+        });
+    });
+
+    btn.disabled = true;
+    btn.textContent = 'Saving...';
+    var csrf = document.querySelector('[name=csrfmiddlewaretoken]');
+
+    fetch('{% url "staff:academic_structure_create" %}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf ? csrf.value : '' },
+        body: JSON.stringify({ mode: 'spreadsheet', departments: departments, programs: programs, semesters: semesters, divisions: divisions })
+    })
+    .then(function (r) {
+        return r.text().then(function (txt) {
+            var d = {};
+            try { d = txt ? JSON.parse(txt) : {}; } catch (e) { d = { error: 'Server returned HTTP ' + r.status }; }
+            return { ok: r.ok, status: r.status, data: d };
+        });
+    })
+    .then(function (res) {
         btn.disabled = false;
-        err.textContent = 'Network error.';
-        err.classList.remove('hidden');
+        btn.textContent = 'Save All Changes';
+        if (res.ok && res.data.success) {
+            var c = res.data.created || {};
+            var u = res.data.updated || {};
+            okBox.textContent = 'Saved! Created: ' + (c.departments || 0) + ' dept(s), ' + (c.programs || 0) + ' program(s), ' + (c.semesters || 0) + ' semester(s), ' + (c.divisions || 0) + ' division(s). Updated: ' + (u.departments || 0) + ' dept(s), ' + (u.programs || 0) + ' program(s), ' + (u.semesters || 0) + ' semester(s), ' + (u.divisions || 0) + ' division(s).';
+            okBox.classList.remove('hidden');
+            setTimeout(function () { window.location.reload(); }, 900);
+        } else {
+            var errs = res.data.errors || {};
+            var firstMsg = Object.keys(errs).map(function (k) { return formatErr(errs[k]); }).join(' | ');
+            errBox.textContent = res.data.error || firstMsg || 'Please fix the validation errors.';
+            errBox.classList.remove('hidden');
+        }
+    })
+    .catch(function (err) {
+        console.error('Tree save error:', err);
+        btn.disabled = false;
+        btn.textContent = 'Save All Changes';
+        errBox.textContent = (err && err.message) ? ('Request failed: ' + err.message) : 'Unable to reach server.';
+        errBox.classList.remove('hidden');
     });
 }
 </script>
