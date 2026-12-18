@@ -446,19 +446,35 @@
             titleEl.textContent = options.title || 'Confirm Action';
             msgEl.textContent = options.message || 'Are you sure you want to proceed?';
             confirmBtn.textContent = options.confirmText || 'Confirm';
+            cancelBtn.textContent = options.cancelText || 'Cancel';
+            confirmBtn.disabled = false;
+            cancelBtn.disabled = false;
 
-            if (options.isDanger) {
-                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 transition';
+            const actionType = options.actionType || (options.isDanger ? 'danger' : (options.isSuccess ? 'success' : (options.isWarning ? 'warning' : 'normal')));
+            if (actionType === 'danger') {
+                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-60 disabled:cursor-not-allowed transition';
                 iconContainer.className = 'h-10 w-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center flex-shrink-0 border border-rose-100';
-            } else if (options.isSuccess) {
-                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition';
+            } else if (actionType === 'warning') {
+                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-60 disabled:cursor-not-allowed transition';
+                iconContainer.className = 'h-10 w-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0 border border-amber-100';
+            } else if (actionType === 'success') {
+                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed transition';
                 iconContainer.className = 'h-10 w-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center flex-shrink-0 border border-emerald-100';
             } else {
-                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition';
+                confirmBtn.className = 'px-4 py-2 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition';
                 iconContainer.className = 'h-10 w-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0 border border-indigo-100';
             }
 
+            let isProcessing = false;
+            function onKeyDown(e) {
+                if (e.key === 'Escape' && !isProcessing) {
+                    closeModal();
+                    if (options.onCancel) options.onCancel();
+                }
+            }
+
             function closeModal() {
+                document.removeEventListener('keydown', onKeyDown);
                 card.classList.add('scale-95', 'opacity-0');
                 card.classList.remove('scale-100', 'opacity-100');
                 setTimeout(() => {
@@ -466,20 +482,39 @@
                 }, 150);
             }
 
+            document.addEventListener('keydown', onKeyDown);
+            modal.onclick = function(e) {
+                if (e.target === modal && !isProcessing) {
+                    closeModal();
+                    if (options.onCancel) options.onCancel();
+                }
+            };
+
             modal.classList.remove('hidden');
             setTimeout(() => {
                 card.classList.remove('scale-95', 'opacity-0');
                 card.classList.add('scale-100', 'opacity-100');
+                cancelBtn.focus();
             }, 10);
 
             cancelBtn.onclick = function() {
+                if (isProcessing) return;
                 closeModal();
                 if (options.onCancel) options.onCancel();
             };
 
             confirmBtn.onclick = function() {
-                closeModal();
-                if (options.onConfirm) options.onConfirm();
+                if (isProcessing) return;
+                isProcessing = true;
+                confirmBtn.disabled = true;
+                cancelBtn.disabled = true;
+                confirmBtn.textContent = options.loadingText || 'Processing...';
+                if (options.keepOpenOnConfirm) {
+                    if (options.onConfirm) options.onConfirm(closeModal);
+                } else {
+                    closeModal();
+                    if (options.onConfirm) options.onConfirm();
+                }
             };
         }
 
