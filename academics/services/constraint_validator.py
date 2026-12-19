@@ -89,6 +89,8 @@ class ConstraintValidatorService:
         ConstraintType.SUBJECT_DAY_RESTRICTION.value,
         ConstraintType.SUBJECT_TIME_PREFERENCE.value,
         ConstraintType.DIVISION_TIME_RESTRICTION.value,
+        ConstraintType.PRACTICAL_FIRST.value,
+        ConstraintType.COMPACT_SCHEDULE.value,
         ConstraintType.SESSION_TIME_PREFERENCE.value,
     }
 
