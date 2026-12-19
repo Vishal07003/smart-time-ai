@@ -71,7 +71,6 @@ class StaffDashboardService:
                 "teacher",
                 "teacher__user",
                 "division",
-                "batch",
                 "classroom",
                 "laboratory",
             )
@@ -134,11 +133,6 @@ class StaffDashboardService:
                 }
 
             batch_dict = None
-            if slot.batch:
-                batch_dict = {
-                    "id": str(slot.batch.id),
-                    "name": slot.batch.name,
-                }
 
             classroom_dict = None
             if slot.classroom:
