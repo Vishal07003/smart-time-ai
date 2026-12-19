@@ -2,7 +2,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
 
-from academics.models import Department, Division, PracticalBatch
+from academics.models import Department, Division
 from .models import StudentProfile, TeacherProfile, User
 from .serializers import UserSerializer
 from .validators import (
@@ -441,12 +441,6 @@ class StudentProfileCreateSerializer(serializers.Serializer):
         queryset=Division.objects.all(),
         required=True,
     )
-    batch = serializers.PrimaryKeyRelatedField(
-        queryset=PracticalBatch.objects.all(),
-        required=False,
-        allow_null=True,
-        default=None,
-    )
     admission_year = serializers.IntegerField(required=True, min_value=1900, max_value=2100)
     status = serializers.ChoiceField(
         choices=StudentProfile.Status.choices,
@@ -715,11 +709,6 @@ class StudentMeUpdateSerializer(serializers.ModelSerializer):
         queryset=Division.objects.all(),
         required=False,
     )
-    batch = serializers.PrimaryKeyRelatedField(
-        queryset=PracticalBatch.objects.all(),
-        required=False,
-        allow_null=True,
-    )
     admission_year = serializers.IntegerField(
         required=False,
         min_value=1900,
@@ -834,12 +823,6 @@ class StudentSelfProfileCreateSerializer(serializers.Serializer):
     division = serializers.PrimaryKeyRelatedField(
         queryset=Division.objects.all(),
         required=True,
-    )
-    batch = serializers.PrimaryKeyRelatedField(
-        queryset=PracticalBatch.objects.all(),
-        required=False,
-        allow_null=True,
-        default=None,
     )
     admission_year = serializers.IntegerField(
         required=False,
