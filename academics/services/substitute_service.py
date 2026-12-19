@@ -79,7 +79,6 @@ class SubstituteSuggestionService:
             .select_related(
                 "subject",
                 "division",
-                "batch",
                 "classroom",
                 "laboratory",
                 "timetable",
@@ -105,12 +104,7 @@ class SubstituteSuggestionService:
                     "id": str(slot.division.id),
                     "name": slot.division.name,
                 },
-                "batch": {
-                    "id": str(slot.batch.id),
-                    "name": slot.batch.name,
-                }
-                if slot.batch
-                else None,
+                "batch": None,
                 "classroom": {
                     "id": str(slot.classroom.id),
                     "room_number": slot.classroom.room_number,
@@ -441,8 +435,6 @@ class SubstituteSuggestionService:
                 status=StudentProfile.Status.ACTIVE,
                 user__is_active=True,
             ).select_related("user")
-            if slot.batch_id:
-                students_qs = students_qs.filter(batch_id=slot.batch_id)
 
             student_notifications = [
                 Notification(
