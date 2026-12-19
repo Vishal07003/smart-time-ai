@@ -18,7 +18,6 @@ from academics.models import (
     Classroom,
     Laboratory,
     Notification,
-    PracticalBatch,
     Semester,
     SlotReschedule,
     Subject,
@@ -92,11 +91,6 @@ class StudentDashboardService:
             }
 
         batch_dict = None
-        if slot.batch:
-            batch_dict = {
-                "id": str(slot.batch.id),
-                "name": slot.batch.name,
-            }
 
         classroom_dict = None
         if slot.classroom:
@@ -158,7 +152,6 @@ class StudentDashboardService:
 
         student = user.student_profile
         division = student.division
-        batch = student.batch
 
         now = reference_datetime or timezone.localtime(timezone.now())
         current_day_name = now.strftime("%A").upper()
@@ -187,7 +180,6 @@ class StudentDashboardService:
                     "teacher",
                     "teacher__user",
                     "division",
-                    "batch",
                     "classroom",
                     "laboratory",
                 )
@@ -214,7 +206,6 @@ class StudentDashboardService:
                     "teacher",
                     "teacher__user",
                     "division",
-                    "batch",
                     "classroom",
                     "laboratory",
                 )
@@ -308,9 +299,6 @@ class StudentDashboardService:
             )
             rescheduled_classes_data = []
             for r in reschedules_qs:
-                # Check batch compatibility if batch is specified on original slot
-                if r.original_slot and r.original_slot.batch and batch and r.original_slot.batch != batch:
-                    continue
 
                 orig_slot_data = cls.format_slot(r.original_slot) if r.original_slot else None
                 new_teacher_name = None
