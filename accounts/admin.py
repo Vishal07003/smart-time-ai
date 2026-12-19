@@ -161,7 +161,6 @@ class StudentProfileAdmin(admin.ModelAdmin):
         "get_username",
         "get_full_name",
         "division",
-        "batch",
         "admission_year",
         "status",
         "created_at",
