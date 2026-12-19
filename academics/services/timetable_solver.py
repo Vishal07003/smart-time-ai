@@ -538,7 +538,7 @@ class TimetableSolver:
                         if self.config.excluded_practical_days:
                             if block_slots[0].day in {d.upper() for d in self.config.excluded_practical_days}:
                                 continue
-                        if self.config.practical_time_window:
+                        if self.config.practical_time_window and self.config.practical_time_window.get("is_hard"):
                             pw_s = _normalize_time_str(self.config.practical_time_window["start_time"])
                             pw_e = _normalize_time_str(self.config.practical_time_window["end_time"])
                             b_s = _normalize_time_str(block_slots[0].start_time)
@@ -903,7 +903,7 @@ class TimetableSolver:
                             model.Add(sum(day_terms) <= cap)
 
             # Hard Exact Distinct Practical Days per Week per Division (Phase C6.5)
-            if self.config.exact_practical_days is not None and self.config.exact_practical_days >= 0:
+            if self.config.exact_practical_days is not None and self.config.exact_practical_days > 0:
                 prac_div_ids = {s.division_id for s in sessions if s.session_type == "PRACTICAL"}
                 for d_id in prac_div_ids:
                     day_bools = []
@@ -962,10 +962,11 @@ class TimetableSolver:
                             penalties.append(x_var * (diff_cost * opt.preservation_weight))
 
         if penalties:
-            # Hard Practical Time Window & Practical-First-Then-Lectures Ordering (Phase C8.2.1)
+            # Practical Time Window: hard only when is_hard=True, otherwise soft preference
             if self.config.practical_time_window:
                 pw_start = _normalize_time_str(self.config.practical_time_window["start_time"])
                 pw_end = _normalize_time_str(self.config.practical_time_window["end_time"])
+                is_hard_pw = bool(self.config.practical_time_window.get("is_hard"))
                 for s in sessions:
                     if s.session_type != "PRACTICAL":
                         continue
@@ -973,7 +974,10 @@ class TimetableSolver:
                         b_s = _normalize_time_str(block_slots[0].start_time)
                         b_e = _normalize_time_str(block_slots[-1].end_time)
                         if not (b_s >= pw_start and b_e <= pw_end):
-                            model.Add(x_var == 0)
+                            if is_hard_pw:
+                                model.Add(x_var == 0)
+                            else:
+                                penalties.append(x_var * 25)
 
                 if self.config.practical_first_lectures_after is not None and self.config.practical_first_lectures_after > 0:
                     req_lecs = int(self.config.practical_first_lectures_after)
