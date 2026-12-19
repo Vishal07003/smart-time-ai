@@ -71,6 +71,7 @@ class StructuredConstraint:
     division_id: Optional[str] = None
     session_type: Optional[str] = None
     day: Optional[str] = None
+    days: Optional[List[str]] = None
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     time_range: Optional[str] = None
@@ -597,7 +598,7 @@ class ConstraintParserService:
             mode = "PREFER"
 
         # 2. Extract Day
-        day = None
+        days: List[str] = []
         day_patterns = [
             (r"\bmonday\b|\bmon\b|\bsomwar\b", "MONDAY"),
             (r"\btuesday\b|\btue\b|\bmangalwar\b", "TUESDAY"),
@@ -607,9 +608,9 @@ class ConstraintParserService:
             (r"\bsaturday\b|\bsat\b|\bshaniwar\b", "SATURDAY"),
         ]
         for pat, d_val in day_patterns:
-            if re.search(pat, lower):
-                day = d_val
-                break
+            if re.search(pat, lower) and d_val not in days:
+                days.append(d_val)
+        day = days[0] if days else None
 
         # 3. Extract Time Range / Explicit Times
         time_range = None
@@ -855,6 +856,7 @@ class ConstraintParserService:
                 "constraint_type": ConstraintType.DIVISION_TIME_RESTRICTION.value,
                 "division": matched_division,
                 "day": day,
+                "days": days or None,
                 "time_range": time_range,
                 "start_time": start_time,
                 "end_time": end_time,
