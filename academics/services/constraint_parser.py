@@ -19,6 +19,8 @@ class ConstraintType(str, Enum):
     SUBJECT_DAY_RESTRICTION = "SUBJECT_DAY_RESTRICTION"
     SUBJECT_TIME_PREFERENCE = "SUBJECT_TIME_PREFERENCE"
     DIVISION_TIME_RESTRICTION = "DIVISION_TIME_RESTRICTION"
+    PRACTICAL_FIRST = "PRACTICAL_FIRST"
+    COMPACT_SCHEDULE = "COMPACT_SCHEDULE"
     SESSION_TIME_PREFERENCE = "SESSION_TIME_PREFERENCE"
 
 
@@ -589,10 +591,10 @@ class ConstraintParserService:
         is_avoid = any(k in lower for k in avoid_keywords)
         is_prefer = any(k in lower for k in prefer_keywords)
 
-        if is_prefer and not is_avoid:
-            mode = "PREFER"
-        else:
+        if is_avoid and not is_prefer:
             mode = "AVOID"
+        else:
+            mode = "PREFER"
 
         # 2. Extract Day
         day = None
@@ -750,6 +752,29 @@ class ConstraintParserService:
                     matched_division = div_match.group(1).upper()
 
         # 6. Classify Constraint Type
+        if (
+            ("practical" in lower or "lab" in lower)
+            and any(kw in lower for kw in ("first", "1st", "pehle", "pahle"))
+            and not day
+            and not time_range
+        ):
+            return {
+                "constraint_type": ConstraintType.PRACTICAL_FIRST.value,
+                "priority": "SOFT",
+                "mode": "PREFER",
+            }
+
+        if (
+            any(kw in lower for kw in ("compact", "minimize free", "minimize gap", "avoid gap", "no gap", "khali period"))
+            and not day
+            and not time_range
+        ):
+            return {
+                "constraint_type": ConstraintType.COMPACT_SCHEDULE.value,
+                "priority": "SOFT",
+                "mode": "PREFER",
+            }
+
         if session_type and not matched_teacher and not matched_subject and not matched_division:
             return {
                 "constraint_type": ConstraintType.SESSION_TIME_PREFERENCE.value,
@@ -812,6 +837,18 @@ class ConstraintParserService:
                     "day": day,
                     "mode": mode,
                 }
+
+        if (
+            ("practical" in lower or "lab" in lower)
+            and any(kw in lower for kw in ("first", "1st", "pehle", "pahle"))
+            and not day
+            and not time_range
+        ):
+            return {
+                "constraint_type": ConstraintType.PRACTICAL_FIRST.value,
+                "priority": "SOFT",
+                "mode": "PREFER",
+            }
 
         if matched_division:
             return {
