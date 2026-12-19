@@ -388,21 +388,6 @@ class TeacherListView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -1005,21 +990,6 @@ class TeacherDetailView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -1557,21 +1527,6 @@ class StudentListView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -2092,21 +2047,6 @@ class StudentDetailView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -2596,21 +2536,6 @@ class AcademicDepartmentListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -3119,21 +3044,6 @@ class AcademicProgramListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -3675,21 +3585,6 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -4215,21 +4110,6 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -5012,14 +4892,14 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
         if subj_type in [choice[0] for choice in Subject.Type.choices]:
             queryset = queryset.filter(type=subj_type)
 
-        total_subjects_count = Subject.objects.count()
-        lecture_count = Subject.objects.filter(
+        total_subjects_count = queryset.count()
+        lecture_count = queryset.filter(
             Q(weekly_lectures__gt=0) | Q(type=Subject.Type.LECTURE)
         ).distinct().count()
-        practical_count = Subject.objects.filter(
+        practical_count = queryset.filter(
             Q(weekly_practicals__gt=0) | Q(type=Subject.Type.PRACTICAL)
         ).distinct().count()
-        tutorial_count = Subject.objects.filter(
+        tutorial_count = queryset.filter(
             type=Subject.Type.TUTORIAL
         ).distinct().count()
 
@@ -5035,6 +4915,14 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
         paginator = Paginator(queryset, 20)
         page_number = request.GET.get("page", 1)
         page_obj = paginator.get_page(page_number)
+        for subj in page_obj:
+            seen_tids = set()
+            unique_t = []
+            for ts in subj.teacher_subjects.all():
+                if ts.teacher_id not in seen_tids:
+                    seen_tids.add(ts.teacher_id)
+                    unique_t.append(ts.teacher)
+            subj.unique_teachers = unique_t
 
         query_params = request.GET.copy()
         if "page" in query_params:
@@ -5146,21 +5034,6 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -5687,21 +5560,6 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -6808,21 +6666,6 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -7673,21 +7516,6 @@ class ClassroomListView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -8213,21 +8041,6 @@ class LaboratoryListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -8813,21 +8626,6 @@ class TimetableListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -9442,21 +9240,6 @@ class TimetableDetailView(StaffRequiredMixin, View):
         }
         return render(request, self.template_name, context)
 
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
-
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
     """Create a new editable DRAFT timetable by cloning a PUBLISHED timetable's slots."""
@@ -9940,6 +9723,25 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 "semester": target_timetable.semester,
                 "academic_year": target_timetable.academic_year,
             }
+            cfg_program = target_timetable.semester.program
+        else:
+            first_sem = Semester.objects.select_related("program").order_by("program__name", "number").first()
+            cfg_program = first_sem.program if first_sem else None
+
+        if cfg_program:
+            from academics.models import ProgramScheduleConfig
+            sched_cfg = ProgramScheduleConfig.objects.filter(program=cfg_program).first()
+            if sched_cfg:
+                if sched_cfg.daily_start_time:
+                    initial_data["daily_start_time"] = sched_cfg.daily_start_time.strftime("%I:%M %p")
+                if sched_cfg.daily_end_time:
+                    initial_data["daily_end_time"] = sched_cfg.daily_end_time.strftime("%I:%M %p")
+                if getattr(sched_cfg, "period_duration_minutes", None):
+                    initial_data["slot_duration_minutes"] = sched_cfg.period_duration_minutes
+                if sched_cfg.lunch_start:
+                    initial_data["lunch_break_start"] = sched_cfg.lunch_start.strftime("%I:%M %p")
+                if sched_cfg.lunch_end:
+                    initial_data["lunch_break_end"] = sched_cfg.lunch_end.strftime("%I:%M %p")
 
         form = TimetableGenerateForm(initial=initial_data)
         return render(
@@ -10366,6 +10168,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         "interpreted_constraints": all_constraints,
                         "ai_summary_bullets": ai_summary_bullets,
                         "parse_errors": parse_errors,
+                        "division_map_json": self._get_division_map_json(),
                     },
                 )
 
@@ -10430,6 +10233,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         "errors": [str(exc)],
                         "conflicts": [],
                         "interpreted_constraints": all_constraints,
+                        "division_map_json": self._get_division_map_json(),
                     },
                 )
 
@@ -10468,12 +10272,14 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         "generated_slots": generated_slots,
                         "slots_by_day": slots_by_day,
                         "preview_days": preview_days,
+                        "division_map_json": self._get_division_map_json(),
                         "total_slots": result.get("total_slots", len(generated_slots)),
                         "solver_status": status_res,
                         "quality_score": result.get("quality_score"),
                         "conflicts": result.get("conflicts", []),
                         "completeness": completeness,
                         "interpreted_constraints": all_constraints,
+                        "division_map_json": self._get_division_map_json(),
                     },
                 )
             else:
@@ -10493,6 +10299,7 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                         "interpreted_constraints": all_constraints,
                         "ai_summary_bullets": ai_summary_bullets,
                         "parse_errors": parse_errors,
+                        "division_map_json": self._get_division_map_json(),
                     },
                 )
 
@@ -10648,21 +10455,6 @@ class TimetableConflictListView(StaffRequiredMixin, View):
             "semester_teacher_subjects": sem_ts_map,
         }
         return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        import json
-        try:
-            payload = json.loads(request.body.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            return JsonResponse({"success": False, "error": "Invalid JSON payload."}, status=400)
-
-        if payload.get("mode") == "curriculum_action":
-            return self._handle_curriculum_action(payload)
-        if payload.get("mode") == "save_assignments":
-            return self._handle_save_division_assignments(payload)
-        if payload.get("mode") == "spreadsheet":
-            return self._handle_spreadsheet_bulk_save(payload)
-        return self._handle_bulk_create(payload)
 
 
 class TimetableCreateDraftView(StaffRequiredMixin, View):
@@ -11359,6 +11151,15 @@ class AcademicSubjectBulkView(StaffRequiredMixin, View):
             for subj in subjects
         ]
 
+        total_lec_hours = sum((s.weekly_lectures or 0) for s in subjects)
+        total_prac_hours = sum(
+            (s.weekly_practicals or 0) * max(1, round((s.practical_duration_minutes or 60) / 60))
+            for s in subjects
+        )
+        total_req_hours = total_lec_hours + total_prac_hours
+        available_hours = 36
+        remaining_hours = available_hours - total_req_hours
+
         context = {
             "programs": programs,
             "semesters": semesters,
@@ -11368,6 +11169,14 @@ class AcademicSubjectBulkView(StaffRequiredMixin, View):
             "teachers": teachers,
             "academic_years": academic_years,
             "matrix_rows": matrix_rows,
+            "workload_summary": {
+                "lecture_hours": total_lec_hours,
+                "practical_hours": total_prac_hours,
+                "required_hours": total_req_hours,
+                "available_hours": available_hours,
+                "remaining_hours": remaining_hours,
+                "exceeds_capacity": total_req_hours > available_hours,
+            },
             "current_program": prog_id,
             "current_semester": str(selected_sem.id) if selected_sem else "",
             "current_academic_year": acad_year,
@@ -11499,6 +11308,15 @@ class AcademicSubjectBulkView(StaffRequiredMixin, View):
             for subj in subjects
         ]
 
+        total_lec_hours = sum((s.weekly_lectures or 0) for s in subjects)
+        total_prac_hours = sum(
+            (s.weekly_practicals or 0) * max(1, round((s.practical_duration_minutes or 60) / 60))
+            for s in subjects
+        )
+        total_req_hours = total_lec_hours + total_prac_hours
+        available_hours = 36
+        remaining_hours = available_hours - total_req_hours
+
         context = {
             "programs": programs,
             "semesters": semesters,
@@ -11508,6 +11326,14 @@ class AcademicSubjectBulkView(StaffRequiredMixin, View):
             "teachers": teachers,
             "academic_years": academic_years,
             "matrix_rows": matrix_rows,
+            "workload_summary": {
+                "lecture_hours": total_lec_hours,
+                "practical_hours": total_prac_hours,
+                "required_hours": total_req_hours,
+                "available_hours": available_hours,
+                "remaining_hours": remaining_hours,
+                "exceeds_capacity": total_req_hours > available_hours,
+            },
             "current_program": prog_id,
             "current_semester": str(selected_sem.id) if selected_sem else "",
             "current_academic_year": acad_year,
