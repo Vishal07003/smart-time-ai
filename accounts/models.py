@@ -386,14 +386,6 @@ class StudentProfile(models.Model):
         related_name="students",
         help_text="Division to which student belongs",
     )
-    batch = models.ForeignKey(
-        "academics.PracticalBatch",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="students",
-        help_text="Optional practical batch within the division",
-    )
     admission_year = models.PositiveIntegerField(
         help_text="Year of admission (e.g. 2024)",
     )
@@ -452,12 +444,6 @@ class StudentProfile(models.Model):
                     raise ValidationError(
                         {"roll_number": "A student with this roll number already exists in this division."}
                     )
-
-        if self.batch_id and self.division_id:
-            if self.batch.division_id != self.division_id:
-                raise ValidationError(
-                    {"batch": "The selected practical batch does not belong to the selected division."}
-                )
 
     def save(self, *args, **kwargs):
         if self.student_code:
