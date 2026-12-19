@@ -2,14 +2,12 @@
 OR-Tools CP-SAT Constraint Solver Foundation for SMART-TIME-AI Timetable Scheduling.
 Phase 6: Reusable constraint satisfaction solver engine.
 """
-
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 import uuid
 
 from ortools.sat.python import cp_model
-
 
 ALL_WEEKDAYS: Tuple[str, ...] = (
     "MONDAY",
@@ -20,7 +18,6 @@ ALL_WEEKDAYS: Tuple[str, ...] = (
     "SATURDAY",
     "SUNDAY",
 )
-
 
 def extract_leave_days(
     leaves: Iterable[Any],
@@ -72,7 +69,6 @@ def extract_leave_days(
 
     return leave_days
 
-
 @dataclass
 class TimeSlot:
     """Represents a discrete scheduling timeslot."""
@@ -81,14 +77,12 @@ class TimeSlot:
     start_time: str
     end_time: str
 
-
 @dataclass
 class SchedulingSession:
     """Represents an individual academic session requirement to schedule."""
     id: str
     subject_id: str
     division_id: str
-    batch_id: Optional[str] = None
     session_type: str = "LECTURE"  # LECTURE, PRACTICAL, TUTORIAL
     duration_slots: int = 1
     required_capacity: Optional[int] = None
@@ -99,7 +93,6 @@ class SchedulingSession:
     preferred_end_time: Optional[str] = None
     allowed_teacher_ids: Optional[List[str]] = None
     allowed_room_ids: Optional[List[str]] = None
-
 
 @dataclass
 class TeacherInfo:
@@ -124,7 +117,6 @@ class TeacherInfo:
             raise ValueError(f"num_search_workers must be >= 1 (got {self.num_search_workers}).")
     max_periods_per_week: Optional[int] = None
 
-
 @dataclass
 class RoomInfo:
     """Classroom or Laboratory resource."""
@@ -134,34 +126,23 @@ class RoomInfo:
     capacity: Optional[int] = None
     status: str = "AVAILABLE"  # AVAILABLE, UNAVAILABLE, MAINTENANCE
 
-
 @dataclass
 class DivisionInfo:
-    """Division and associated practical batch structure."""
+    """Division structure."""
     id: str
     name: str
-    batch_ids: List[str] = field(default_factory=list)
     capacity: Optional[int] = None
     student_count: Optional[int] = None
-    batch_capacities: Dict[str, Optional[int]] = field(default_factory=dict)
-    batch_student_counts: Dict[str, Optional[int]] = field(default_factory=dict)
 
-    def resolve_required_capacity(self, batch_id: Optional[str] = None) -> Optional[int]:
+    def resolve_required_capacity(self) -> Optional[int]:
         """
-        Resolves required seating capacity for a batch or full division:
+        Resolves required seating capacity for a division:
         prefers actual active student count (> 0) when available, else configured capacity.
         Returns None if neither is available.
         """
-        if batch_id:
-            b_count = self.batch_student_counts.get(batch_id)
-            if b_count is not None and b_count > 0:
-                return b_count
-            return self.batch_capacities.get(batch_id)
-
         if self.student_count is not None and self.student_count > 0:
             return self.student_count
         return self.capacity
-
 
 @dataclass
 class OptimizationConfig:
@@ -367,17 +348,8 @@ class TimetableSolver:
             divisions_by_id[d_id] = DivisionInfo(
                 id=d_id,
                 name=d.get("name", d_id),
-                batch_ids=[str(b) for b in d.get("batch_ids", [])],
                 capacity=int(raw_div_cap) if raw_div_cap is not None else None,
                 student_count=int(raw_div_cnt) if raw_div_cnt is not None else None,
-                batch_capacities={
-                    str(k): (int(v) if v is not None else None)
-                    for k, v in d.get("batch_capacities", {}).items()
-                },
-                batch_student_counts={
-                    str(k): (int(v) if v is not None else None)
-                    for k, v in d.get("batch_student_counts", {}).items()
-                },
             )
 
         # Parse sessions
@@ -389,7 +361,6 @@ class TimetableSolver:
                     id=str(s["id"]),
                     subject_id=str(s["subject_id"]),
                     division_id=str(s["division_id"]),
-                    batch_id=str(s["batch_id"]) if s.get("batch_id") else None,
                     session_type=str(s.get("session_type", "LECTURE")).upper(),
                     duration_slots=int(s.get("duration_slots", 1)),
                     required_capacity=int(raw_req_cap) if raw_req_cap is not None else None,
@@ -467,7 +438,7 @@ class TimetableSolver:
             required_cap = (
                 s.required_capacity
                 if s.required_capacity is not None
-                else (div_info.resolve_required_capacity(s.batch_id) if div_info else None)
+                else (div_info.resolve_required_capacity() if div_info else None)
             )
 
             type_matched_rooms: List[RoomInfo] = []
@@ -488,7 +459,7 @@ class TimetableSolver:
                     continue
 
                 type_matched_rooms.append(r_info)
-                if required_cap is not None:
+                if s.session_type != "PRACTICAL" and required_cap is not None:
                     if r_info.capacity is None or r_info.capacity < required_cap:
                         continue
                 candidate_rooms.append(r_info)
@@ -590,13 +561,9 @@ class TimetableSolver:
                             room_key = (room.id, b_slot.slot_index)
                             room_slot_vars.setdefault(room_key, []).append(x_var)
 
-                            # Record for division/batch overlap on every slot in the block
-                            if s.batch_id:
-                                batch_key = (s.batch_id, b_slot.slot_index)
-                                batch_slot_vars.setdefault(batch_key, []).append(x_var)
-                            else:
-                                div_key = (s.division_id, b_slot.slot_index)
-                                division_slot_vars.setdefault(div_key, []).append(x_var)
+                            # Record for division overlap on every slot in the block
+                            div_key = (s.division_id, b_slot.slot_index)
+                            division_slot_vars.setdefault(div_key, []).append(x_var)
 
 
         # If any session has 0 candidate variables, the model is immediately infeasible
@@ -649,7 +616,8 @@ class TimetableSolver:
             if len(vars_list) > 1:
                 model.AddAtMostOne(vars_list)
 
-        # 2b. Teacher daily and weekly workload caps (occupied periods)
+        # 2b. Teacher daily and weekly workload targets (soft preference — never block required sessions)
+        soft_workload_penalties: List[Any] = []
         for t_id, t_info in teachers_by_id.items():
             if t_info.max_periods_per_day is not None:
                 by_day: Dict[str, List[Any]] = {}
@@ -658,8 +626,10 @@ class TimetableSolver:
                         if tid == t_id:
                             for b_sl in block_slots:
                                 by_day.setdefault(b_sl.day, []).append(x_var)
-                for day_vars in by_day.values():
-                    model.Add(sum(day_vars) <= t_info.max_periods_per_day)
+                for d_name, day_vars in by_day.items():
+                    excess_day = model.NewIntVar(0, len(day_vars), f"t_day_excess_{t_id}_{d_name}")
+                    model.Add(sum(day_vars) - t_info.max_periods_per_day <= excess_day)
+                    soft_workload_penalties.append(excess_day * 10)
             if t_info.max_periods_per_week is not None:
                 week_vars = [
                     v
@@ -668,7 +638,9 @@ class TimetableSolver:
                     for v in vlist
                 ]
                 if week_vars:
-                    model.Add(sum(week_vars) <= t_info.max_periods_per_week)
+                    excess_week = model.NewIntVar(0, len(week_vars), f"t_week_excess_{t_id}")
+                    model.Add(sum(week_vars) - t_info.max_periods_per_week <= excess_week)
+                    soft_workload_penalties.append(excess_week * 5)
 
         # 3. Room no-overlap constraint (classroom or laboratory)
         for (r_id, slot_idx), vars_list in room_slot_vars.items():
@@ -682,16 +654,6 @@ class TimetableSolver:
                 full_div_vars = division_slot_vars.get((d_id, slot_idx), [])
                 if len(full_div_vars) > 1:
                     model.AddAtMostOne(full_div_vars)
-
-                # Full-division session cannot overlap with any batch session of the same division
-                for b_id in div_info.batch_ids:
-                    batch_vars = batch_slot_vars.get((b_id, slot_idx), [])
-                    if len(batch_vars) > 1:
-                        model.AddAtMostOne(batch_vars)
-
-                    if full_div_vars and batch_vars:
-                        # sum(full_div_vars) + sum(batch_vars) <= 1
-                        model.Add(sum(full_div_vars) + sum(batch_vars) <= 1)
 
         # -------------------------------------------------------------
         # Soft Constraints / Objective Formulation (Phase 8)
@@ -798,9 +760,7 @@ class TimetableSolver:
                         if m >= 3:
                             occ_vars: List[Any] = []
                             for slot in day_slots:
-                                d_vars = division_slot_vars.get((d_id, slot.slot_index), [])
-                                b_vars = [bv for b_id in div_info.batch_ids for bv in batch_slot_vars.get((b_id, slot.slot_index), [])]
-                                all_slot_div_vars = d_vars + b_vars
+                                all_slot_div_vars = division_slot_vars.get((d_id, slot.slot_index), [])
                                 if not all_slot_div_vars:
                                     occ_k = model.NewBoolVar(f"occ_zero_{d_id[:8]}_{day}_{slot.slot_index}")
                                     model.Add(occ_k == 0)
@@ -840,13 +800,11 @@ class TimetableSolver:
             if opt.daily_load_balance_weight > 0 and len(slots_by_day) > 1:
                 for d_id, div_info in divisions_by_id.items():
                     day_loads: List[Any] = []
-                    max_possible = max(len(s_list) for s_list in slots_by_day.values()) * max(1, len(div_info.batch_ids))
+                    max_possible = max(len(s_list) for s_list in slots_by_day.values())
                     for day, day_slots in slots_by_day.items():
                         day_div_vars = []
                         for slot in day_slots:
                             day_div_vars.extend(division_slot_vars.get((d_id, slot.slot_index), []))
-                            for b_id in div_info.batch_ids:
-                                day_div_vars.extend(batch_slot_vars.get((b_id, slot.slot_index), []))
                         day_loads.append(sum(day_div_vars))
 
                     max_load = model.NewIntVar(0, max_possible, f"max_load_{d_id[:8]}")
@@ -1059,7 +1017,45 @@ class TimetableSolver:
                         if block_slots[0].day not in pref_prac_set:
                             penalties.append(x_var * 25)
 
-            model.Minimize(sum(penalties))
+            # 9. Soft Morning Practical Preference & Lecture 11:00-16:00 Preference
+            for s in sessions:
+                if s.session_type == "PRACTICAL":
+                    for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                        if _normalize_time_str(block_slots[0].start_time) >= "13:00:00":
+                            penalties.append(x_var * 15)
+                        first_slot_idx = getattr(block_slots[0], "slot_index", 0)
+                        if first_slot_idx > 0:
+                            penalties.append(x_var * (first_slot_idx * 4))
+                elif s.session_type == "LECTURE":
+                    for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                        if _normalize_time_str(block_slots[0].start_time) < "11:00:00":
+                            penalties.append(x_var * 12)
+
+            # 10. Soft Multi-Day DIVISION_TIME_RESTRICTION (Phase T29: PREFER)
+            for pref in (self.config.custom_constraints or []):
+                if (
+                    getattr(pref, "constraint_type", None) == "DIVISION_TIME_RESTRICTION"
+                    and getattr(pref, "mode", None) == "PREFER"
+                ):
+                    pref_days = getattr(pref, "preferred_days", None) or (
+                        [pref.preferred_day] if getattr(pref, "preferred_day", None) else []
+                    )
+                    p_start = _normalize_time_str(pref.preferred_start_time) if getattr(pref, "preferred_start_time", None) else None
+                    p_end = _normalize_time_str(pref.preferred_end_time) if getattr(pref, "preferred_end_time", None) else None
+                    for s in sessions:
+                        if getattr(pref, "target_id", None) and s.division_id != pref.target_id:
+                            continue
+                        for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                            day_ok = not pref_days or block_slots[0].day in pref_days
+                            time_ok = True
+                            if p_start and p_end:
+                                b_start = _normalize_time_str(block_slots[0].start_time)
+                                b_end = _normalize_time_str(block_slots[-1].end_time)
+                                time_ok = b_start >= p_start and b_end <= p_end
+                            if not (day_ok and time_ok):
+                                penalties.append(x_var * 20)
+
+            model.Minimize(sum(penalties) + sum(soft_workload_penalties))
 
         # -------------------------------------------------------------
         # Solve Model
@@ -1094,7 +1090,6 @@ class TimetableSolver:
                                 "session_id": s.id,
                                 "subject_id": s.subject_id,
                                 "division_id": s.division_id,
-                                "batch_id": s.batch_id,
                                 "teacher_id": teacher_id,
                                 "room_id": room_id,
                                 "classroom_id": room_id if room_info.room_type == "CLASSROOM" else None,
@@ -1160,7 +1155,6 @@ class TimetableSolver:
             Classroom,
             Division,
             Laboratory,
-            PracticalBatch,
             Subject,
             TeacherAvailability,
             TeacherLeave,
@@ -1168,34 +1162,21 @@ class TimetableSolver:
         )
         from accounts.models import StudentProfile, TeacherProfile
 
-        # 1. Divisions and Batches (with configured capacities & active student counts)
-        divisions = list(Division.objects.filter(semester=semester).prefetch_related("batches"))
+        # 1. Divisions (with configured capacities & active student counts)
+        divisions = list(Division.objects.filter(semester=semester))
         divisions_data = []
         for d in divisions:
-            batches = list(d.batches.all())
             div_student_count = StudentProfile.objects.filter(
                 division=d,
                 status=StudentProfile.Status.ACTIVE,
                 user__is_active=True,
             ).count()
-            batch_capacities = {str(b.id): b.capacity for b in batches}
-            batch_student_counts = {
-                str(b.id): StudentProfile.objects.filter(
-                    batch=b,
-                    status=StudentProfile.Status.ACTIVE,
-                    user__is_active=True,
-                ).count()
-                for b in batches
-            }
             divisions_data.append(
                 {
                     "id": str(d.id),
                     "name": d.name,
                     "capacity": d.capacity,
                     "student_count": div_student_count,
-                    "batch_ids": [str(b.id) for b in batches],
-                    "batch_capacities": batch_capacities,
-                    "batch_student_counts": batch_student_counts,
                 }
             )
 
