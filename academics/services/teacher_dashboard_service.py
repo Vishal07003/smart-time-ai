@@ -66,11 +66,6 @@ class TeacherDashboardService:
             }
 
         batch_dict = None
-        if slot.batch:
-            batch_dict = {
-                "id": str(slot.batch.id),
-                "name": slot.batch.name,
-            }
 
         classroom_dict = None
         if slot.classroom:
@@ -145,7 +140,6 @@ class TeacherDashboardService:
                 "timetable__semester",
                 "subject",
                 "division",
-                "batch",
                 "classroom",
                 "laboratory",
             )
@@ -193,7 +187,6 @@ class TeacherDashboardService:
                 "timetable__semester",
                 "subject",
                 "division",
-                "batch",
                 "classroom",
                 "laboratory",
             )
@@ -234,7 +227,6 @@ class TeacherDashboardService:
                 "timetable_slot",
                 "timetable_slot__subject",
                 "timetable_slot__division",
-                "timetable_slot__batch",
                 "timetable_slot__classroom",
                 "timetable_slot__laboratory",
                 "absent_teacher",
@@ -263,7 +255,7 @@ class TeacherDashboardService:
                     "end_time": str(slot.end_time)[:5],
                     "subject": slot.subject.name if slot.subject else None,
                     "division": slot.division.name if slot.division else None,
-                    "batch": slot.batch.name if slot.batch else None,
+                    "batch": None,
                     "room": room_str,
                 }
 
