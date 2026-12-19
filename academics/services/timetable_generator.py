@@ -14,7 +14,6 @@ from academics.models import (
     Classroom,
     Division,
     Laboratory,
-    PracticalBatch,
     Semester,
     Subject,
     TeacherAvailability,
@@ -96,7 +95,7 @@ class TimetableGenerationService:
         div_qs = Division.objects.filter(semester=semester)
         if self.division_id:
             div_qs = div_qs.filter(id=self.division_id)
-        divisions = list(div_qs.prefetch_related("batches"))
+        divisions = list(div_qs)
         if not divisions:
             return {
                 "status": TimetableSolver.STATUS_INFEASIBLE,
@@ -171,9 +170,9 @@ class TimetableGenerationService:
         sessions_to_schedule: List[Dict[str, Any]] = []
         errors: List[str] = []
         conflicts: List[str] = []
+        missing_teacher_subjects = set()
 
         for div in divisions:
-            batches = list(div.batches.all())
             for subj in subjects:
                 ts_list = ts_by_subject.get(str(subj.id), [])
                 tier1 = [ts.teacher for ts in ts_list if ts.division_id == div.id and ts.academic_year == self.academic_year]
@@ -182,16 +181,18 @@ class TimetableGenerationService:
                 div_eligible = tier1 or tier2 or tier3
                 allowed_tids = [str(t.id) for t in div_eligible] if div_eligible else None
                 weekly_lectures = subj.weekly_lectures or 0
+                weekly_tutorials = getattr(subj, "weekly_tutorials", 0) or 0
                 weekly_practicals = subj.weekly_practicals or 0
 
                 # Validate qualified teacher exists if session count > 0
-                if (weekly_lectures > 0 or weekly_practicals > 0) and not qualified_teachers_by_subject.get(str(subj.id)):
-                    err_msg = (
-                        f"No qualified teacher assigned via TeacherSubject for subject "
-                        f"'{subj.code}' ({subj.name})."
-                    )
-                    errors.append(err_msg)
-                    conflicts.append(f"MISSING_TEACHER: {err_msg}")
+                if (weekly_lectures > 0 or weekly_tutorials > 0 or weekly_practicals > 0) and not qualified_teachers_by_subject.get(str(subj.id)):
+                    if str(subj.id) not in missing_teacher_subjects:
+                        missing_teacher_subjects.add(str(subj.id))
+                        err_msg = (
+                            f"No qualified teacher assigned via TeacherSubject for subject "
+                            f"'{subj.code}' ({subj.name})."
+                        )
+                        errors.append(err_msg)
 
                 # Expand Lectures (1 requirement per weekly lecture per division)
                 for i in range(1, weekly_lectures + 1):
@@ -202,6 +203,20 @@ class TimetableGenerationService:
                             "division_id": str(div.id),
                             "batch_id": None,
                             "session_type": "LECTURE",
+                            "duration_slots": 1,
+                            "allowed_teacher_ids": allowed_tids,
+                        }
+                    )
+
+                # Expand Tutorials (1 requirement per weekly tutorial per division)
+                for k in range(1, weekly_tutorials + 1):
+                    sessions_to_schedule.append(
+                        {
+                            "id": f"tut_{div.id}_{subj.id}_{k}",
+                            "subject_id": str(subj.id),
+                            "division_id": str(div.id),
+                            "batch_id": None,
+                            "session_type": "TUTORIAL",
                             "duration_slots": 1,
                             "allowed_teacher_ids": allowed_tids,
                         }
@@ -380,9 +395,9 @@ class TimetableGenerationService:
 
         teachers_data: List[Dict[str, Any]] = []
         for t_id, t_profile in all_assigned_teachers_dict.items():
-            availabilities = list(
-                TeacherAvailability.objects.filter(teacher=t_profile, is_available=False)
-            )
+            # Weekly availability slot restrictions removed (Phase T13): teachers are
+            # available throughout their working hours unless committed to external PUBLISHED slots.
+            availabilities = []
             # Cross-program/semester protection: treat external PUBLISHED slots as unavailable
             from types import SimpleNamespace
             target_sem_id = divisions[0].semester_id if divisions else None
@@ -446,7 +461,6 @@ class TimetableGenerationService:
 
         divisions_data = []
         for d in divisions:
-            batches = list(d.batches.all())
             div_student_count = StudentProfile.objects.filter(
                 division=d,
                 status=StudentProfile.Status.ACTIVE,
@@ -458,16 +472,6 @@ class TimetableGenerationService:
                     "name": d.name,
                     "capacity": d.capacity,
                     "student_count": div_student_count,
-                    "batch_ids": [str(b.id) for b in batches],
-                    "batch_capacities": {str(b.id): b.capacity for b in batches},
-                    "batch_student_counts": {
-                        str(b.id): StudentProfile.objects.filter(
-                            batch=b,
-                            status=StudentProfile.Status.ACTIVE,
-                            user__is_active=True,
-                        ).count()
-                        for b in batches
-                    },
                 }
             )
 
@@ -497,7 +501,6 @@ class TimetableGenerationService:
                 TimetableSlot(
                     timetable=timetable,
                     division_id=a["division_id"],
-                    batch_id=a.get("batch_id"),
                     subject_id=a["subject_id"],
                     teacher_id=a["teacher_id"],
                     classroom_id=a.get("classroom_id"),
@@ -577,7 +580,7 @@ class TimetableGenerationService:
         existing_slots = list(
             TimetableSlot.objects.filter(timetable=source_tt)
             .exclude(status=TimetableSlot.Status.CANCELLED)
-            .select_related("subject", "division", "batch", "teacher", "classroom", "laboratory")
+            .select_related("subject", "division", "teacher", "classroom", "laboratory")
             .order_by("day", "start_time")
         )
 
@@ -618,7 +621,7 @@ class TimetableGenerationService:
         )
 
         divisions = list(
-            Division.objects.filter(semester=source_tt.semester).prefetch_related("batches")
+            Division.objects.filter(semester=source_tt.semester)
         )
         subject_ids = {s.subject_id for s in existing_slots}
         teacher_subject_qs = TeacherSubject.objects.filter(
@@ -652,7 +655,6 @@ class TimetableGenerationService:
                     "id": sess_id,
                     "subject_id": str(slot.subject_id),
                     "division_id": str(slot.division_id),
-                    "batch_id": str(slot.batch_id) if slot.batch_id else None,
                     "session_type": slot.session_type,
                     "duration_slots": d_slots,
                     "preferred_teacher_id": str(slot.teacher_id),
