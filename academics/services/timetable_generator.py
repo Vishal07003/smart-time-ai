@@ -578,11 +578,35 @@ class TimetableGenerationService:
             }
 
         existing_slots = list(
-            TimetableSlot.objects.filter(timetable=source_tt)
-            .exclude(status=TimetableSlot.Status.CANCELLED)
-            .select_related("subject", "division", "teacher", "classroom", "laboratory")
-            .order_by("day", "start_time")
+            TimetableSlot.objects.filter(timetable=source_tt).select_related("division", "subject")
         )
+
+        # Preserve-First Check: if already complete with 0 avoidable internal gaps, do not rearrange
+        from academics.services.timetable_completeness import validate_timetable_completeness
+        if existing_slots and validate_timetable_completeness(source_tt).get("is_complete"):
+            by_div_day: Dict[tuple, List[tuple]] = {}
+            for sl in existing_slots:
+                s_min = sl.start_time.hour * 60 + sl.start_time.minute
+                e_min = sl.end_time.hour * 60 + sl.end_time.minute
+                by_div_day.setdefault((sl.division_id, sl.day), []).append((s_min, e_min))
+            avoidable_gaps = 0
+            for intervals in by_div_day.values():
+                intervals.sort()
+                for idx in range(len(intervals) - 1):
+                    gap_start, gap_end = intervals[idx][1], intervals[idx + 1][0]
+                    if gap_end > gap_start and not (gap_start == 13 * 60 and gap_end == 14 * 60):
+                        avoidable_gaps += 1
+            if avoidable_gaps == 0:
+                return {
+                    "status": TimetableSolver.STATUS_OPTIMAL,
+                    "timetable_id": str(source_tt.id),
+                    "version": source_tt.version,
+                    "preserved_slots": len(existing_slots),
+                    "total_slots": len(existing_slots),
+                    "already_optimal": True,
+                    "errors": [],
+                    "conflicts": [],
+                }
 
         if not existing_slots:
             service = cls(
@@ -685,6 +709,17 @@ class TimetableGenerationService:
             "constraints": service.constraints,
         }
 
+        solver_config.optimization.lexicographic = True
+        solver_config.optimization.source_zero_gap_pairs = [
+            (str(d_id), day)
+            for (d_id, day), ivs in by_div_day.items()
+            if sum(
+                1
+                for idx in range(len(ivs) - 1)
+                if ivs[idx + 1][0] > ivs[idx][1] and not (ivs[idx][1] == 780 and ivs[idx + 1][0] == 840)
+            ) == 0
+        ] if "by_div_day" in locals() else []
+
         solver_result = TimetableSolver(config=solver_config).solve(solver_input)
         if solver_result.get("status") not in (
             TimetableSolver.STATUS_FEASIBLE,
@@ -708,7 +743,57 @@ class TimetableGenerationService:
             ):
                 preserved_count += 1
 
+        # Compare candidate internal gaps against source internal gaps before persisting
+        def _to_mins(t_val):
+            if isinstance(t_val, str):
+                parts = t_val.split(":")
+                return int(parts[0]) * 60 + int(parts[1])
+            return t_val.hour * 60 + t_val.minute
+
+        src_by_dd: Dict[tuple, List[tuple]] = {}
+        for sl in existing_slots:
+            src_by_dd.setdefault((str(sl.division_id), sl.day), []).append(
+                (_to_mins(sl.start_time), _to_mins(sl.end_time))
+            )
+        source_gaps = 0
+        for ivs in src_by_dd.values():
+            ivs.sort()
+            for idx in range(len(ivs) - 1):
+                gs, ge = ivs[idx][1], ivs[idx + 1][0]
+                if ge > gs and not (gs == 780 and ge == 840):
+                    source_gaps += 1
+
+        cand_by_dd: Dict[tuple, List[tuple]] = {}
+        for a in solver_result.get("assignments", []):
+            cand_by_dd.setdefault((str(a["division_id"]), a["day"]), []).append(
+                (_to_mins(a["start_time"]), _to_mins(a["end_time"]))
+            )
+        cand_gaps = 0
+        for ivs in cand_by_dd.values():
+            ivs.sort()
+            for idx in range(len(ivs) - 1):
+                gs, ge = ivs[idx][1], ivs[idx + 1][0]
+                if ge > gs and not (gs == 780 and ge == 840):
+                    cand_gaps += 1
+
+        if cand_gaps >= source_gaps:
+            return {
+                "status": solver_result.get("status", TimetableSolver.STATUS_FEASIBLE),
+                "timetable_id": str(source_tt.id),
+                "version": source_tt.version,
+                "preserved_slots": len(existing_slots),
+                "total_slots": len(existing_slots),
+                "source_gaps": source_gaps,
+                "candidate_gaps": cand_gaps,
+                "retained_source": True,
+                "reason": f"Candidate did not reduce internal gaps ({cand_gaps} >= {source_gaps}); retained source timetable.",
+                "errors": [],
+                "conflicts": [],
+            }
+
         res = service._persist_draft_timetable(semester=source_tt.semester, solver_result=solver_result)
         res["source_timetable_id"] = str(source_tt.id)
         res["preserved_slots"] = preserved_count
+        res["source_gaps"] = source_gaps
+        res["candidate_gaps"] = cand_gaps
         return res

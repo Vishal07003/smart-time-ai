@@ -110,6 +110,7 @@ class TeacherInfo:
     preferred_practical_days: Optional[List[str]] = None
     practical_time_window: Optional[Dict[str, str]] = None
     practical_first_lectures_after: Optional[int] = None
+    max_practicals_per_day: Optional[int] = None
     num_search_workers: int = 4
 
     def __post_init__(self):
@@ -168,6 +169,9 @@ class OptimizationConfig:
             if val < 0:
                 raise ValueError(f"{fname} must be >= 0 (got {val}).")
 
+    lexicographic: bool = False
+    source_zero_gap_pairs: Optional[List[Any]] = None
+
 
 @dataclass
 class SolverConfig:
@@ -199,6 +203,7 @@ class SolverConfig:
     preferred_practical_days: Optional[List[str]] = None
     practical_time_window: Optional[Dict[str, str]] = None
     practical_first_lectures_after: Optional[int] = None
+    max_practicals_per_day: Optional[int] = None
     num_search_workers: int = 4
 
     def __post_init__(self):
@@ -674,6 +679,21 @@ class TimetableSolver:
             "daily_load_balance": [],
             "natural_language_preferences": [],
         }
+        if self.config.max_practicals_per_day is not None and self.config.max_practicals_per_day >= 0:
+            max_p = int(self.config.max_practicals_per_day)
+            prac_div_ids = {s.division_id for s in sessions if s.session_type == "PRACTICAL"}
+            for d_id in prac_div_ids:
+                for day_name in slots_by_day:
+                    prac_day_vars = [
+                        x_var
+                        for s in sessions
+                        if s.division_id == d_id and s.session_type == "PRACTICAL"
+                        for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]
+                        if block_slots[0].day == day_name
+                    ]
+                    if prac_day_vars:
+                        model.Add(sum(prac_day_vars) <= max_p)
+
         opt = self.config.optimization
 
         if opt.enabled:
@@ -959,7 +979,14 @@ class TimetableSolver:
                         if s.preferred_room_id and r_id != s.preferred_room_id:
                             diff_cost += 1
                         if diff_cost > 0:
-                            penalties.append(x_var * (diff_cost * opt.preservation_weight))
+                            penalties.append(x_var * (diff_cost * max(opt.preservation_weight, 15)))
+                        elif (
+                            s.preferred_day
+                            and s.preferred_start_time
+                            and s.preferred_teacher_id
+                            and s.preferred_room_id
+                        ):
+                            model.AddHint(x_var, 1)
 
         if penalties:
             # Practical Time Window: hard only when is_hard=True, otherwise soft preference
@@ -1062,15 +1089,73 @@ class TimetableSolver:
             model.Minimize(sum(penalties) + sum(soft_workload_penalties))
 
         # -------------------------------------------------------------
-        # Solve Model
+        # Solve Model (Single-Stage or 4-Stage Lexicographic)
         # -------------------------------------------------------------
+        import time as _time
         solver = cp_model.CpSolver()
-        solver.parameters.max_time_in_seconds = self.config.time_limit_seconds
         solver.parameters.random_seed = self.config.random_seed
         if self.config.deterministic:
             solver.parameters.num_search_workers = 1
 
-        solver_status = solver.Solve(model)
+        if getattr(opt, "lexicographic", False) and self.config.enable_optimization:
+            total_budget = max(5.0, float(self.config.time_limit_seconds))
+            t_start = _time.monotonic()
+            stage_reports = []
+            all_optimal = True
+            moved_terms = [
+                x_var
+                for s in sessions
+                if any([s.preferred_day, s.preferred_start_time, s.preferred_teacher_id, s.preferred_room_id])
+                for x_var, block_slots, t_id, r_id in session_var_map[s.id]
+                if (
+                    (s.preferred_day and block_slots[0].day != s.preferred_day)
+                    or (s.preferred_start_time and _normalize_time_str(block_slots[0].start_time) != _normalize_time_str(s.preferred_start_time))
+                    or (s.preferred_teacher_id and t_id != s.preferred_teacher_id)
+                    or (s.preferred_room_id and r_id != s.preferred_room_id)
+                )
+            ]
+            zero_gap_set = {(str(d_id), str(day).upper()) for (d_id, day) in (getattr(opt, "source_zero_gap_pairs", None) or [])}
+            zero_gap_terms = [
+                g_var
+                for (d_id, day), g_var in locals().get("gap_vars_by_div_day", {}).items()
+                if (str(d_id), str(day).upper()) in zero_gap_set
+            ] if zero_gap_set else []
+            stages = [
+                ("compactness", locals().get("gap_penalty_terms", penalties)),
+                ("zero_gap_preservation", zero_gap_terms),
+                ("stability", moved_terms),
+                ("soft_preferences", penalties + soft_workload_penalties),
+            ]
+            solver_status = cp_model.UNKNOWN
+            for st_name, st_terms in stages:
+                rem = max(1.0, total_budget - (_time.monotonic() - t_start))
+                if not st_terms:
+                    continue
+                model.Minimize(sum(st_terms))
+                solver.parameters.max_time_in_seconds = rem
+                st_status = solver.Solve(model)
+                if st_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                    if solver_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+                        solver_status = st_status
+                    all_optimal = False
+                    break
+                solver_status = st_status
+                if st_status != cp_model.OPTIMAL:
+                    all_optimal = False
+                best_val = int(round(solver.ObjectiveValue()))
+                stage_reports.append({
+                    "stage": st_name,
+                    "status": "OPTIMAL" if st_status == cp_model.OPTIMAL else "FEASIBLE",
+                    "objective": best_val,
+                    "bound": solver.BestObjectiveBound(),
+                    "wall_time": round(solver.WallTime(), 3),
+                })
+                model.Add(sum(st_terms) <= best_val)
+            if solver_status == cp_model.OPTIMAL and not all_optimal:
+                solver_status = cp_model.FEASIBLE
+        else:
+            solver.parameters.max_time_in_seconds = self.config.time_limit_seconds
+            solver_status = solver.Solve(model)
 
         if solver_status == cp_model.OPTIMAL:
             status_str = self.STATUS_OPTIMAL
