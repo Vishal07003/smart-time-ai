@@ -40,6 +40,10 @@ from .views import (
     StudentListView,
     StudentToggleStatusView,
     SubstitutionManageView,
+    StaffNotificationListView,
+    StaffNotificationOpenView,
+    StaffHardwareMonitoringView,
+    StaffHardwareDetailView,
     TeacherAvailabilityDeleteView,
     TeacherAvailabilityManageView,
     TeacherCreateView,
@@ -176,6 +180,10 @@ urlpatterns = [
     path("substitutions/", SubstitutionManageView.as_view(), name="substitutions"),
     path("rescheduling/", ReschedulingManageView.as_view(), name="rescheduling"),
     path("academic/monitoring/", AcademicMonitoringView.as_view(), name="academic_monitoring"),
+    path("notifications/", StaffNotificationListView.as_view(), name="notifications"),
+    path("notifications/<uuid:id>/open/", StaffNotificationOpenView.as_view(), name="notification_open"),
+    path("hardware/", StaffHardwareMonitoringView.as_view(), name="hardware_monitoring"),
+    path("hardware/<uuid:id>/", StaffHardwareDetailView.as_view(), name="hardware_detail"),
 ]
 
 
