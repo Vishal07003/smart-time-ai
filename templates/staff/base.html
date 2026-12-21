@@ -162,6 +162,12 @@
         </div>
 
         <div class="flex items-center gap-3 flex-shrink-0">
+            <a href="{% url 'staff:notifications' %}" title="Notifications" class="h-9 w-9 rounded-full bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 border border-slate-200 flex items-center justify-center transition">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+                </svg>
+            </a>
             <div class="flex items-center gap-2.5">
                 <div class="h-9 w-9 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-100 flex items-center justify-center text-xs flex-shrink-0">
                     {{ request.user.username|slice:":2"|upper }}
@@ -228,6 +234,10 @@
                     <a href="{% url 'staff:laboratories' %}" class="relative flex items-center gap-3 px-3 py-2 rounded-xl {% if 'laborator' in request.resolver_match.url_name %}text-indigo-700 bg-indigo-50/70 font-semibold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-indigo-600 before:rounded-r{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium{% endif %} transition whitespace-nowrap overflow-hidden">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="nav-icon {% if 'laborator' in request.resolver_match.url_name %}text-indigo-600{% else %}text-slate-400{% endif %}"><path d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
                         <span class="truncate">Laboratories</span>
+                    </a>
+                    <a href="{% url 'staff:hardware_monitoring' %}" class="relative flex items-center gap-3 px-3 py-2 rounded-xl {% if 'hardware' in request.resolver_match.url_name %}text-indigo-700 bg-indigo-50/70 font-semibold before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:bg-indigo-600 before:rounded-r{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-100/70 font-medium{% endif %} transition whitespace-nowrap overflow-hidden">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="nav-icon {% if 'hardware' in request.resolver_match.url_name %}text-indigo-600{% else %}text-slate-400{% endif %}"><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect></svg>
+                        <span class="truncate">Hardware Monitoring</span>
                     </a>
                 </div>
 
