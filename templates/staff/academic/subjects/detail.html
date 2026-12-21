@@ -70,7 +70,12 @@
             </div>
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Session Duration</span>
-                <span class="text-base font-bold text-slate-800 mt-0.5 block">{{ subject.duration_minutes }} Minutes</span>
+                <span class="text-sm font-bold text-slate-800 mt-0.5 block">
+                    Lecture: {{ subject.duration_minutes }}m
+                    {% if subject.weekly_practicals %}
+                        &bull; Practical: {{ subject.practical_duration_minutes|default:subject.duration_minutes }}m
+                    {% endif %}
+                </span>
             </div>
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-100">
                 <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Department Code</span>
