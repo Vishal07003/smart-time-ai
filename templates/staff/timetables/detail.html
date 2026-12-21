@@ -29,6 +29,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (canSpan) {
                 cell.rowSpan = span;
                 card.style.height = '100%';
+                card.style.minHeight = (span * 88) + 'px';
                 for (var k = 1; k < span; k++) {
                     rows[rIdx + k].cells[cIdx].style.display = 'none';
                 }
@@ -67,6 +68,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (canSpan) {
                 cell.rowSpan = span;
                 card.style.height = '100%';
+                card.style.minHeight = (span * 88) + 'px';
                 for (var k = 1; k < span; k++) {
                     rows[rIdx + k].cells[cIdx].style.display = 'none';
                 }
@@ -130,6 +132,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     Published on {{ timetable.published_at|date:"M d, Y H:i" }} &bull;
                 {% endif %}
                 Total slots: <strong class="text-slate-800">{{ total_slots }}</strong>
+                {% if utilization_summary %}
+                    &bull; Occupied: <strong class="text-indigo-700">{{ utilization_summary.occupied }}/{{ utilization_summary.available }}h</strong>
+                    &bull; Free: <strong class="text-slate-700">{{ utilization_summary.unused }}h</strong>
+                    &bull; Internal gaps: <strong class="{% if utilization_summary.internal_gaps %}text-amber-700{% else %}text-emerald-700{% endif %}">{{ utilization_summary.internal_gaps }}</strong>
+                {% endif %}
             </p>
         </div>
 
@@ -608,6 +615,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (canSpan) {
                 cell.rowSpan = span;
                 card.style.height = '100%';
+                card.style.minHeight = (span * 88) + 'px';
                 for (var k = 1; k < span; k++) {
                     rows[rIdx + k].cells[cIdx].style.display = 'none';
                 }
