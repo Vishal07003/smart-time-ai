@@ -12,7 +12,7 @@ pandas==2.3.3
 protobuf==6.33.6
 psycopg==3.3.5
 psycopg-binary==3.3.5
-PyJWT==2.14.0
+PyJWT==2.15.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.3
 pytz==2026.3.post1
