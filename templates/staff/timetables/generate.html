@@ -256,11 +256,42 @@
 
                 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 xl:grid-cols-3 gap-4">
                     <div>
-                        <label for="{{ form.prefer_practicals_period.id_for_label }}" class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
+                        <label class="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                             Practical Sessions Timing
                         </label>
-                        {{ form.prefer_practicals_period }}
-                        <p class="text-[11px] text-slate-400 mt-1">E.g., prioritize practical labs in the afternoon.</p>
+                        <div class="grid grid-cols-2 gap-2" id="practicalTimingRadios">
+                            {% for radio in form.prefer_practicals_period %}
+                                <label class="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer hover:border-indigo-300">
+                                    {{ radio.tag }}
+                                    <span>{{ radio.choice_label }}</span>
+                                </label>
+                            {% endfor %}
+                        </div>
+                        <div id="customPracticalRange" class="grid grid-cols-2 gap-2 mt-2 hidden">
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-600 mb-1">From</label>
+                                {{ form.practical_custom_start }}
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-600 mb-1">To</label>
+                                {{ form.practical_custom_end }}
+                            </div>
+                        </div>
+                        <p class="text-[11px] text-slate-400 mt-1">Soft preference; practicals still schedule outside this window if needed.</p>
+                        <script>
+                        (function() {
+                            var wrap = document.getElementById('practicalTimingRadios');
+                            var customBox = document.getElementById('customPracticalRange');
+                            function syncCustom() {
+                                if (!wrap || !customBox) return;
+                                var checked = wrap.querySelector('input[type="radio"]:checked');
+                                if (checked && checked.value === 'CUSTOM') customBox.classList.remove('hidden');
+                                else customBox.classList.add('hidden');
+                            }
+                            if (wrap) wrap.addEventListener('change', syncCustom);
+                            syncCustom();
+                        })();
+                        </script>
                     </div>
 
                     <div class="space-y-3 pt-2">
