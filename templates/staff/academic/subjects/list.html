@@ -221,15 +221,18 @@
                                 <td class="py-3.5 px-4 whitespace-nowrap">
                                     <div class="font-semibold text-slate-800">{{ subj.credits }} Credits</div>
                                     <div class="text-[11px] text-slate-400">
-                                        {{ subj.weekly_lectures }}L / {{ subj.weekly_practicals }}P ({{ subj.duration_minutes }} min)
+                                        {{ subj.weekly_lectures }}L ({{ subj.duration_minutes }}m) / {{ subj.weekly_practicals }}P{% if subj.weekly_practicals %} ({{ subj.practical_duration_minutes|default:subj.duration_minutes }}m){% endif %}
                                     </div>
                                 </td>
                                 <td class="py-3.5 px-4 whitespace-nowrap">
                                     {% if subj.teacher_subjects.all %}
                                         <div class="flex items-center gap-1">
-                                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                                {{ subj.teacher_subjects.count }} Faculty
-                                            </span>
+                                        <div class="flex flex-wrap gap-1">
+                                            {% for t in subj.unique_teachers %}
+                                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                    {{ t.user.get_full_name|default:t.user.username }}
+                                                </span>
+                                            {% endfor %}
                                         </div>
                                     {% else %}
                                         <span class="text-slate-400 text-xs italic">Unassigned</span>
@@ -243,20 +246,6 @@
                                                 <circle cx="12" cy="12" r="3"></circle>
                                             </svg>
                                         </a>
-                                        <form method="post" action="{% url 'staff:academic_subjects' %}" class="inline-flex items-center gap-1 mr-1">
-                                            {% csrf_token %}
-                                            <input type="hidden" name="subject_id" value="{{ subj.id }}">
-                                            <input type="hidden" name="division_id" value="{{ current_division }}">
-                                            <input type="hidden" name="academic_year" value="{{ current_academic_year }}">
-                                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                                            <select name="teacher_id" class="px-2 py-1 text-[11px] border border-slate-200 rounded-lg bg-white text-slate-700 max-w-[140px]">
-                                                <option value="">Assign Teacher...</option>
-                                                {% for t in teachers %}
-                                                <option value="{{ t.id }}">{{ t.user.get_full_name|default:t.user.username }}</option>
-                                                {% endfor %}
-                                            </select>
-                                            <button type="submit" class="px-2 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold hover:bg-indigo-700 transition">Assign</button>
-                                        </form>
                                         <a href="{% url 'staff:academic_subject_edit' id=subj.id %}" class="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition" title="Edit Subject">
                                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                                 <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
