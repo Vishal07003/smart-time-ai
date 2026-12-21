@@ -3385,7 +3385,18 @@ class AcademicProgramCreateView(StaffRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         form = ProgramForm()
         schedule_form = ProgramScheduleConfigForm()
-        return render(request, self.template_name, {"form": form, "schedule_form": schedule_form, "is_edit": False})
+        from academics.services.schedule_recommender import compute_schedule_recommendations
+        recommendations = compute_schedule_recommendations(program=None)
+        return render(
+            request,
+            self.template_name,
+            {
+                "form": form,
+                "schedule_form": schedule_form,
+                "is_edit": False,
+                "schedule_recommendations": recommendations,
+            },
+        )
 
     def post(self, request, *args, **kwargs):
         form = ProgramForm(data=request.POST)
@@ -3409,8 +3420,27 @@ class AcademicProgramEditView(StaffRequiredMixin, View):
     def get(self, request, id, *args, **kwargs):
         program = get_object_or_404(Program.objects.select_related("department"), id=id)
         form = ProgramForm(instance=program)
-        schedule_form = ProgramScheduleConfigForm(instance=getattr(program, "schedule_config", None))
-        return render(request, self.template_name, {"form": form, "schedule_form": schedule_form, "program": program, "is_edit": True})
+        cfg = getattr(program, "schedule_config", None)
+        schedule_form = ProgramScheduleConfigForm(instance=cfg)
+        from academics.services.schedule_recommender import compute_schedule_recommendations
+        recommendations = compute_schedule_recommendations(
+            program=program,
+            daily_start_time=str(cfg.daily_start_time) if cfg else "09:00:00",
+            daily_end_time=str(cfg.daily_end_time) if cfg else "16:00:00",
+            period_duration_minutes=cfg.period_duration_minutes if cfg else 60,
+            working_days=cfg.working_days if cfg else None,
+        )
+        return render(
+            request,
+            self.template_name,
+            {
+                "form": form,
+                "schedule_form": schedule_form,
+                "program": program,
+                "is_edit": True,
+                "schedule_recommendations": recommendations,
+            },
+        )
 
     def post(self, request, id, *args, **kwargs):
         program = get_object_or_404(Program.objects.select_related("department"), id=id)
@@ -9140,6 +9170,27 @@ class TimetableDetailView(StaffRequiredMixin, View):
             semester=timetable.semester, academic_year=timetable.academic_year
         ).order_by("-version")
 
+        div_count = 1 if division_filter else max(1, divisions.count())
+        available_periods = len(days) * len(time_bands) * div_count
+        occupied_periods = sum(
+            max(1, ((s.end_time.hour * 60 + s.end_time.minute) - (s.start_time.hour * 60 + s.start_time.minute)) // 60)
+            for s in slots
+        )
+        by_dd = {}
+        for s in slots:
+            by_dd.setdefault((s.division_id, s.day), []).append(
+                (s.start_time.hour * 60 + s.start_time.minute, s.end_time.hour * 60 + s.end_time.minute)
+            )
+        lunch_s = (sched_cfg.lunch_start.hour * 60 + sched_cfg.lunch_start.minute) if (sched_cfg and sched_cfg.lunch_start) else 780
+        lunch_e = (sched_cfg.lunch_end.hour * 60 + sched_cfg.lunch_end.minute) if (sched_cfg and sched_cfg.lunch_end) else 840
+        internal_gaps = 0
+        for ivs in by_dd.values():
+            ivs.sort()
+            for idx in range(len(ivs) - 1):
+                gs, ge = ivs[idx][1], ivs[idx + 1][0]
+                if ge > gs and not (gs == lunch_s and ge == lunch_e):
+                    internal_gaps += 1
+
         context = {
             "timetable": timetable,
             "days": days,
@@ -9147,6 +9198,12 @@ class TimetableDetailView(StaffRequiredMixin, View):
             "grid": grid,
             "slots": slots,
             "total_slots": len(slots),
+            "utilization_summary": {
+                "available": available_periods,
+                "occupied": occupied_periods,
+                "unused": max(0, available_periods - occupied_periods),
+                "internal_gaps": internal_gaps,
+            },
             "conflict_count": conflict_count,
             "divisions": divisions,
             "current_division": division_filter,
@@ -9959,18 +10016,22 @@ class TimetableGenerateView(StaffRequiredMixin, View):
 
         for clause in raw_clauses:
             parse_res = parser.parse(clause, context=parsing_context)
-            if parse_res.success and parse_res.constraint:
-                val_res = validator.validate(parse_res.constraint.to_dict(), semester=semester)
-                if val_res.valid and val_res.constraint:
-                    c_dict = val_res.constraint
-                    c_dict["raw_instruction"] = clause
-                    interpreted.append(c_dict)
-                else:
-                    for err in val_res.errors:
-                        parse_errors.append(f"'{clause}': {err.message}")
+            if parse_res.success and parse_res.constraints:
+                for parsed_c in parse_res.constraints:
+                    val_res = validator.validate(parsed_c.to_dict(), semester=semester)
+                    if val_res.valid and val_res.constraint:
+                        c_dict = val_res.constraint
+                        c_dict["raw_instruction"] = clause
+                        interpreted.append(c_dict)
+                    else:
+                        for err in val_res.errors:
+                            parse_errors.append(f"'{clause}': {err.message}")
             else:
                 for err in parse_res.errors:
-                    parse_errors.append(f"'{clause}': {err}")
+                    if parse_res.retryable_error:
+                        parse_errors.append(err)
+                    else:
+                        parse_errors.append(f"'{clause}': {err}")
 
         return interpreted, parse_errors
 
@@ -9994,7 +10055,15 @@ class TimetableGenerateView(StaffRequiredMixin, View):
             lunch_start = form.cleaned_data.get("lunch_break_start", "").strip()
             lunch_end = form.cleaned_data.get("lunch_break_end", "").strip()
 
-            prefer_practicals = form.cleaned_data.get("prefer_practicals_period", "AFTERNOON")
+            prefer_practicals = form.cleaned_data.get("prefer_practicals_period", "ANY")
+            custom_prac_start = form.cleaned_data.get("practical_custom_start")
+            custom_prac_end = form.cleaned_data.get("practical_custom_end")
+            custom_practical_window = None
+            if prefer_practicals == "CUSTOM" and custom_prac_start and custom_prac_end:
+                custom_practical_window = {
+                    "start_time": custom_prac_start.strftime("%H:%M"),
+                    "end_time": custom_prac_end.strftime("%H:%M"),
+                }
             avoid_consecutive = form.cleaned_data.get("avoid_teacher_consecutive", True)
             avoid_gaps = form.cleaned_data.get("avoid_division_gaps", True)
             subject_dist = form.cleaned_data.get("subject_distribution", True)
@@ -10195,6 +10264,11 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 if "exact_practical_days" in ai_cfg
                 else (form.cleaned_data.get("practical_days_per_week") if "practical_days_per_week" in request.POST else None)
             )
+            max_prac_per_day = ai_cfg.get("max_practicals_per_day")
+            for c in all_constraints:
+                if str(c.get("constraint_type", "")).upper() == "MAX_PRACTICALS_PER_DAY":
+                    max_prac_per_day = c.get("max_count", 1)
+
             solver_config = SolverConfig(
                 days=list(working_days),
                 daily_start_time=start_time,
@@ -10206,8 +10280,9 @@ class TimetableGenerateView(StaffRequiredMixin, View):
                 exact_practical_days=exact_prac_days,
                 excluded_practical_days=ai_cfg.get("excluded_practical_days"),
                 preferred_practical_days=ai_cfg.get("preferred_practical_days"),
-                practical_time_window=ai_cfg.get("practical_time_window"),
+                practical_time_window=custom_practical_window or ai_cfg.get("practical_time_window"),
                 practical_first_lectures_after=ai_cfg.get("practical_first_lectures_after"),
+                max_practicals_per_day=max_prac_per_day,
             )
 
             try:
@@ -11247,6 +11322,202 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
         return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
 
 
+class StaffNotificationListView(StaffRequiredMixin, View):
+    template_name = "staff/notifications/list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Notification
+        notifications = list(
+            Notification.objects.filter(recipient=request.user).order_by("-created_at")[:100]
+        )
+        unread_count = sum(1 for n in notifications if not n.is_read)
+        return render(
+            request,
+            self.template_name,
+            {
+                "notifications": notifications,
+                "unread_count": unread_count,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from academics.models import Notification
+        from academics.services.fcm_service import FCMService
+        from accounts.models import User
+
+        action = request.POST.get("action", "")
+        if action == "mark_all_read":
+            Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+            messages.success(request, "All notifications marked as read.")
+            return redirect("staff:notifications")
+
+        if action == "send":
+            target_role = request.POST.get("target_role", "ALL").upper()
+            title = (request.POST.get("title") or "").strip()
+            body = (request.POST.get("message") or "").strip()
+            if not title or not body:
+                messages.error(request, "Title and message are required.")
+                return redirect("staff:notifications")
+
+            qs = User.objects.filter(is_active=True)
+            if target_role in ("TEACHER", "STUDENT", "STAFF"):
+                qs = qs.filter(role=target_role)
+            else:
+                qs = qs.filter(role__in=["TEACHER", "STUDENT", "STAFF"])
+
+            sent_count = 0
+            for user in qs:
+                try:
+                    FCMService.create_notification_with_push(
+                        recipient=user,
+                        title=title,
+                        message=body,
+                        notification_type=Notification.NotificationType.GENERAL,
+                    )
+                except Exception:
+                    Notification.objects.create(
+                        recipient=user,
+                        title=title,
+                        message=body,
+                        notification_type=Notification.NotificationType.GENERAL,
+                    )
+                sent_count += 1
+
+            messages.success(request, f"Notification sent to {sent_count} user(s).")
+            return redirect("staff:notifications")
+
+        return redirect("staff:notifications")
+
+
+class StaffNotificationOpenView(StaffRequiredMixin, View):
+    def get(self, request, id, *args, **kwargs):
+        from academics.models import Notification
+
+        notif = get_object_or_404(Notification, id=id, recipient=request.user)
+        if not notif.is_read:
+            notif.is_read = True
+            notif.save(update_fields=["is_read"])
+
+        if notif.notification_type in (
+            Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+            Notification.NotificationType.SUBSTITUTION_ACCEPTED,
+            Notification.NotificationType.SUBSTITUTION_DECLINED,
+        ):
+            return redirect("staff:substitutions")
+        return redirect("staff:notifications")
+
+
+class StaffHardwareMonitoringView(StaffRequiredMixin, View):
+    template_name = "staff/hardware/list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory
+        devices = list(HardwareDevice.objects.select_related("room", "laboratory").all())
+        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
+        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
+
+        online_count = sum(1 for d in devices if d.get_connectivity_status() == "ONLINE")
+        offline_count = len(devices) - online_count
+        occupied_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.OCCUPIED)
+        empty_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.EMPTY)
+        unknown_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.UNKNOWN)
+
+        new_api_key = request.session.pop("new_hardware_api_key", None)
+        new_device_id = request.session.pop("new_hardware_device_id", None)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "devices": devices,
+                "rooms": rooms,
+                "laboratories": laboratories,
+                "online_count": online_count,
+                "offline_count": offline_count,
+                "occupied_count": occupied_count,
+                "empty_count": empty_count,
+                "unknown_count": unknown_count,
+                "new_api_key": new_api_key,
+                "new_device_id": new_device_id,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        import secrets
+        from academics.models import Classroom, HardwareDevice, Laboratory
+
+        device_id = (request.POST.get("device_id") or "").strip()
+        room_id = (request.POST.get("room_id") or "").strip() or None
+        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
+        if not device_id:
+            messages.error(request, "Device ID is required.")
+            return redirect("staff:hardware_monitoring")
+        if bool(room_id) == bool(lab_id):
+            messages.error(request, "Select exactly one of Classroom or Laboratory.")
+            return redirect("staff:hardware_monitoring")
+        if HardwareDevice.objects.filter(device_id=device_id).exists():
+            messages.error(request, f"Device '{device_id}' already exists.")
+            return redirect("staff:hardware_monitoring")
+
+        room = Classroom.objects.filter(id=room_id).first() if room_id else None
+        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
+        if (room_id and not room) or (lab_id and not lab):
+            messages.error(request, "Selected Classroom or Laboratory does not exist.")
+            return redirect("staff:hardware_monitoring")
+
+        raw_key = secrets.token_urlsafe(24)
+        dev = HardwareDevice(device_id=device_id, room=room, laboratory=lab)
+        dev.set_api_key(raw_key)
+        dev.save()
+
+        request.session["new_hardware_api_key"] = raw_key
+        request.session["new_hardware_device_id"] = dev.device_id
+        messages.success(request, f"Device '{dev.device_id}' registered.")
+        return redirect("staff:hardware_monitoring")
+
+
+class StaffHardwareDetailView(StaffRequiredMixin, View):
+    template_name = "staff/hardware/detail.html"
+
+    def get(self, request, id, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory, OccupancyEvent
+        device = get_object_or_404(HardwareDevice.objects.select_related("room", "laboratory"), id=id)
+        events = list(OccupancyEvent.objects.filter(device=device).order_by("-observed_at")[:50])
+        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
+        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "device": device,
+                "events": events,
+                "rooms": rooms,
+                "laboratories": laboratories,
+                "connectivity": device.get_connectivity_status(),
+            },
+        )
+
+    def post(self, request, id, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory
+        device = get_object_or_404(HardwareDevice, id=id)
+        room_id = (request.POST.get("room_id") or "").strip() or None
+        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
+        if bool(room_id) == bool(lab_id):
+            messages.error(request, "Select exactly one of Classroom or Laboratory.")
+            return redirect("staff:hardware_detail", id=device.id)
+        room = Classroom.objects.filter(id=room_id).first() if room_id else None
+        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
+        if (room_id and not room) or (lab_id and not lab):
+            messages.error(request, "Selected Classroom or Laboratory does not exist.")
+            return redirect("staff:hardware_detail", id=device.id)
+        device.room = room
+        device.laboratory = lab
+        device.is_active = request.POST.get("is_active") == "on"
+        device.save(update_fields=["room", "laboratory", "is_active", "updated_at"])
+        messages.success(request, f"Device '{device.device_id}' updated.")
+        return redirect("staff:hardware_detail", id=device.id)
+
+
 class TimetableVersionHistoryView(StaffRequiredMixin, View):
     template_name = "staff/timetables/version_history.html"
 
@@ -11402,6 +11673,202 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class StaffNotificationListView(StaffRequiredMixin, View):
+    template_name = "staff/notifications/list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Notification
+        notifications = list(
+            Notification.objects.filter(recipient=request.user).order_by("-created_at")[:100]
+        )
+        unread_count = sum(1 for n in notifications if not n.is_read)
+        return render(
+            request,
+            self.template_name,
+            {
+                "notifications": notifications,
+                "unread_count": unread_count,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from academics.models import Notification
+        from academics.services.fcm_service import FCMService
+        from accounts.models import User
+
+        action = request.POST.get("action", "")
+        if action == "mark_all_read":
+            Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+            messages.success(request, "All notifications marked as read.")
+            return redirect("staff:notifications")
+
+        if action == "send":
+            target_role = request.POST.get("target_role", "ALL").upper()
+            title = (request.POST.get("title") or "").strip()
+            body = (request.POST.get("message") or "").strip()
+            if not title or not body:
+                messages.error(request, "Title and message are required.")
+                return redirect("staff:notifications")
+
+            qs = User.objects.filter(is_active=True)
+            if target_role in ("TEACHER", "STUDENT", "STAFF"):
+                qs = qs.filter(role=target_role)
+            else:
+                qs = qs.filter(role__in=["TEACHER", "STUDENT", "STAFF"])
+
+            sent_count = 0
+            for user in qs:
+                try:
+                    FCMService.create_notification_with_push(
+                        recipient=user,
+                        title=title,
+                        message=body,
+                        notification_type=Notification.NotificationType.GENERAL,
+                    )
+                except Exception:
+                    Notification.objects.create(
+                        recipient=user,
+                        title=title,
+                        message=body,
+                        notification_type=Notification.NotificationType.GENERAL,
+                    )
+                sent_count += 1
+
+            messages.success(request, f"Notification sent to {sent_count} user(s).")
+            return redirect("staff:notifications")
+
+        return redirect("staff:notifications")
+
+
+class StaffNotificationOpenView(StaffRequiredMixin, View):
+    def get(self, request, id, *args, **kwargs):
+        from academics.models import Notification
+
+        notif = get_object_or_404(Notification, id=id, recipient=request.user)
+        if not notif.is_read:
+            notif.is_read = True
+            notif.save(update_fields=["is_read"])
+
+        if notif.notification_type in (
+            Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+            Notification.NotificationType.SUBSTITUTION_ACCEPTED,
+            Notification.NotificationType.SUBSTITUTION_DECLINED,
+        ):
+            return redirect("staff:substitutions")
+        return redirect("staff:notifications")
+
+
+class StaffHardwareMonitoringView(StaffRequiredMixin, View):
+    template_name = "staff/hardware/list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory
+        devices = list(HardwareDevice.objects.select_related("room", "laboratory").all())
+        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
+        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
+
+        online_count = sum(1 for d in devices if d.get_connectivity_status() == "ONLINE")
+        offline_count = len(devices) - online_count
+        occupied_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.OCCUPIED)
+        empty_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.EMPTY)
+        unknown_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.UNKNOWN)
+
+        new_api_key = request.session.pop("new_hardware_api_key", None)
+        new_device_id = request.session.pop("new_hardware_device_id", None)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "devices": devices,
+                "rooms": rooms,
+                "laboratories": laboratories,
+                "online_count": online_count,
+                "offline_count": offline_count,
+                "occupied_count": occupied_count,
+                "empty_count": empty_count,
+                "unknown_count": unknown_count,
+                "new_api_key": new_api_key,
+                "new_device_id": new_device_id,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        import secrets
+        from academics.models import Classroom, HardwareDevice, Laboratory
+
+        device_id = (request.POST.get("device_id") or "").strip()
+        room_id = (request.POST.get("room_id") or "").strip() or None
+        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
+        if not device_id:
+            messages.error(request, "Device ID is required.")
+            return redirect("staff:hardware_monitoring")
+        if bool(room_id) == bool(lab_id):
+            messages.error(request, "Select exactly one of Classroom or Laboratory.")
+            return redirect("staff:hardware_monitoring")
+        if HardwareDevice.objects.filter(device_id=device_id).exists():
+            messages.error(request, f"Device '{device_id}' already exists.")
+            return redirect("staff:hardware_monitoring")
+
+        room = Classroom.objects.filter(id=room_id).first() if room_id else None
+        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
+        if (room_id and not room) or (lab_id and not lab):
+            messages.error(request, "Selected Classroom or Laboratory does not exist.")
+            return redirect("staff:hardware_monitoring")
+
+        raw_key = secrets.token_urlsafe(24)
+        dev = HardwareDevice(device_id=device_id, room=room, laboratory=lab)
+        dev.set_api_key(raw_key)
+        dev.save()
+
+        request.session["new_hardware_api_key"] = raw_key
+        request.session["new_hardware_device_id"] = dev.device_id
+        messages.success(request, f"Device '{dev.device_id}' registered.")
+        return redirect("staff:hardware_monitoring")
+
+
+class StaffHardwareDetailView(StaffRequiredMixin, View):
+    template_name = "staff/hardware/detail.html"
+
+    def get(self, request, id, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory, OccupancyEvent
+        device = get_object_or_404(HardwareDevice.objects.select_related("room", "laboratory"), id=id)
+        events = list(OccupancyEvent.objects.filter(device=device).order_by("-observed_at")[:50])
+        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
+        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "device": device,
+                "events": events,
+                "rooms": rooms,
+                "laboratories": laboratories,
+                "connectivity": device.get_connectivity_status(),
+            },
+        )
+
+    def post(self, request, id, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory
+        device = get_object_or_404(HardwareDevice, id=id)
+        room_id = (request.POST.get("room_id") or "").strip() or None
+        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
+        if bool(room_id) == bool(lab_id):
+            messages.error(request, "Select exactly one of Classroom or Laboratory.")
+            return redirect("staff:hardware_detail", id=device.id)
+        room = Classroom.objects.filter(id=room_id).first() if room_id else None
+        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
+        if (room_id and not room) or (lab_id and not lab):
+            messages.error(request, "Selected Classroom or Laboratory does not exist.")
+            return redirect("staff:hardware_detail", id=device.id)
+        device.room = room
+        device.laboratory = lab
+        device.is_active = request.POST.get("is_active") == "on"
+        device.save(update_fields=["room", "laboratory", "is_active", "updated_at"])
+        messages.success(request, f"Device '{device.device_id}' updated.")
+        return redirect("staff:hardware_detail", id=device.id)
 
 
 class TimetableVersionHistoryView(StaffRequiredMixin, View):
