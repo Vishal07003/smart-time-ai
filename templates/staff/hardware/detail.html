@@ -1,0 +1,85 @@
+{% extends "staff/base.html" %}
+
+{% block title %}{{ device.device_id }} | Hardware Monitoring | SMART-TIME AI{% endblock %}
+{% block header_title %}Device: {{ device.device_id }}{% endblock %}
+
+{% block content %}
+<div class="w-full space-y-6">
+    <div>
+        <a href="{% url 'staff:hardware_monitoring' %}" class="text-xs font-semibold text-slate-500 hover:text-indigo-600">&larr; Back to Hardware Monitoring</a>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Device Details & Room Mapping -->
+        <div class="rounded-2xl bg-white border border-slate-200/70 p-6 shadow-xs space-y-4">
+            <h2 class="text-base font-bold text-slate-900">Device Configuration</h2>
+            <div class="text-xs space-y-2 text-slate-600">
+                <p><span class="font-semibold text-slate-800">Connectivity:</span> {{ connectivity }}</p>
+                <p><span class="font-semibold text-slate-800">Occupancy:</span> {{ device.last_occupancy }}</p>
+                <p><span class="font-semibold text-slate-800">Sensor Health:</span> {{ device.sensor_health }}</p>
+                <p><span class="font-semibold text-slate-800">Firmware:</span> {{ device.firmware_version|default:"-" }}</p>
+                <p><span class="font-semibold text-slate-800">Wi-Fi RSSI:</span> {{ device.wifi_rssi|default:"-" }}</p>
+            </div>
+            <form method="post" class="space-y-4 pt-3 border-t border-slate-100">
+                {% csrf_token %}
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Mapped Classroom</label>
+                    <select name="room_id" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                        <option value="">-- None --</option>
+                        {% for r in rooms %}
+                        <option value="{{ r.id }}" {% if device.room_id == r.id %}selected{% endif %}>{{ r }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Or Mapped Laboratory</label>
+                    <select name="laboratory_id" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                        <option value="">-- None --</option>
+                        {% for l in laboratories %}
+                        <option value="{{ l.id }}" {% if device.laboratory_id == l.id %}selected{% endif %}>{{ l }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <label class="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                    <input type="checkbox" name="is_active" {% if device.is_active %}checked{% endif %}>
+                    Device Active
+                </label>
+                <button type="submit" class="w-full px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
+                    Save Mapping
+                </button>
+            </form>
+        </div>
+
+        <!-- Occupancy Event History -->
+        <div class="lg:col-span-2 rounded-2xl bg-white border border-slate-200/70 p-6 shadow-xs space-y-4">
+            <h2 class="text-base font-bold text-slate-900">Occupancy Event History</h2>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="border-b border-slate-200 text-slate-500">
+                            <th class="py-2 pr-3 font-semibold">Observed At</th>
+                            <th class="py-2 pr-3 font-semibold">State</th>
+                            <th class="py-2 pr-3 font-semibold">Sensor Health</th>
+                            <th class="py-2 font-semibold">Firmware</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for ev in events %}
+                        <tr>
+                            <td class="py-2.5 pr-3 text-slate-700">{{ ev.observed_at|date:"M d, Y H:i:s" }}</td>
+                            <td class="py-2.5 pr-3 font-semibold">{{ ev.occupancy_state }}</td>
+                            <td class="py-2.5 pr-3 text-slate-600">{{ ev.sensor_health }}</td>
+                            <td class="py-2.5 text-slate-500">{{ ev.firmware_version|default:"-" }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="4" class="py-6 text-center text-slate-500">No occupancy events recorded yet.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
