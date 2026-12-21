@@ -18,7 +18,7 @@
             </div>
         </div>
         <form method="get" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <select name="program" onchange="this.form.submit()" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <select name="program" onchange="this.form.semester.value=''; this.form.submit()" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
                 <option value="">All Programs</option>
                 {% for p in programs %}
                     <option value="{{ p.id }}" {% if current_program == p.id|stringformat:"s" %}selected{% endif %}>{{ p.code }} · {{ p.name }}</option>
@@ -39,6 +39,23 @@
 
     <!-- Step 2 & 3: Curriculum & Assignment Matrix -->
     {% if selected_sem %}
+    {% if workload_summary %}
+    <div class="rounded-2xl border {% if workload_summary.exceeds_capacity %}border-rose-200 bg-rose-50/60{% else %}border-slate-200 bg-white{% endif %} p-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div class="font-bold text-slate-800">Weekly Workload Summary (Per Division)</div>
+            <div class="flex flex-wrap items-center gap-4 text-slate-600">
+                <span>Lectures: <strong class="text-slate-900">{{ workload_summary.lecture_hours }}h</strong></span>
+                <span>Practicals: <strong class="text-slate-900">{{ workload_summary.practical_hours }}h</strong></span>
+                <span>Required: <strong class="text-indigo-700">{{ workload_summary.required_hours }}h</strong></span>
+                <span>Available: <strong class="text-slate-900">{{ workload_summary.available_hours }}h</strong></span>
+                <span>Free: <strong class="{% if workload_summary.exceeds_capacity %}text-rose-700{% else %}text-emerald-700{% endif %}">{{ workload_summary.remaining_hours }}h</strong></span>
+            </div>
+        </div>
+        {% if workload_summary.exceeds_capacity %}
+        <p class="text-[11px] text-rose-700 font-semibold mt-2">Warning: Configured weekly workload ({{ workload_summary.required_hours }}h) exceeds available college capacity ({{ workload_summary.available_hours }}h).</p>
+        {% endif %}
+    </div>
+    {% endif %}
     <form id="curriculumMatrixForm" method="post" onsubmit="event.preventDefault(); openGlobalConfirmModal('curriculumMatrixForm', 'Save Curriculum Assignments?', 'Save all division-wise teacher assignments for {{ selected_sem|escapejs }} ({{ current_academic_year|escapejs }})?', 'Save Assignments', 'bg-indigo-600 hover:bg-indigo-700');">
         {% csrf_token %}
         <input type="hidden" name="program_id" value="{{ current_program }}">
