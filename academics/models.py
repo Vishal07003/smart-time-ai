@@ -1715,3 +1715,123 @@ class ProgramScheduleConfig(models.Model):
 
     def __str__(self):
         return f"Schedule Config ({self.program.code})"
+
+
+class HardwareDevice(models.Model):
+    """ESP32 + HLK-LD2410C occupancy sensor device mapped to a Classroom."""
+
+    class OccupancyState(models.TextChoices):
+        OCCUPIED = "OCCUPIED", "Occupied"
+        EMPTY = "EMPTY", "Empty"
+        UNKNOWN = "UNKNOWN", "Unknown"
+
+    class SensorHealth(models.TextChoices):
+        OK = "OK", "OK"
+        DEGRADED = "DEGRADED", "Degraded"
+        ERROR = "ERROR", "Error"
+        UNKNOWN = "UNKNOWN", "Unknown"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    device_id = models.CharField(max_length=100, unique=True)
+    room = models.OneToOneField(
+        Classroom,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hardware_device",
+    )
+    laboratory = models.OneToOneField(
+        Laboratory,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="hardware_device",
+    )
+    api_key_hash = models.CharField(max_length=255)
+    is_active = models.BooleanField(default=True)
+    last_heartbeat = models.DateTimeField(null=True, blank=True)
+    last_occupancy = models.CharField(
+        max_length=20,
+        choices=OccupancyState.choices,
+        default=OccupancyState.UNKNOWN,
+    )
+    sensor_health = models.CharField(
+        max_length=20,
+        choices=SensorHealth.choices,
+        default=SensorHealth.UNKNOWN,
+    )
+    firmware_version = models.CharField(max_length=50, blank=True, default="")
+    wifi_rssi = models.SmallIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "hardware_devices"
+        ordering = ["device_id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(room__isnull=False) & models.Q(laboratory__isnull=True))
+                    | (models.Q(room__isnull=True) & models.Q(laboratory__isnull=False))
+                ),
+                name="hardware_device_exactly_one_room_or_lab",
+            )
+        ]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        has_room = self.room_id is not None
+        has_lab = self.laboratory_id is not None
+        if has_room == has_lab:
+            raise ValidationError("Assign exactly one of Classroom or Laboratory to a HardwareDevice.")
+
+    def set_api_key(self, raw_key: str) -> None:
+        from django.contrib.auth.hashers import make_password
+        self.api_key_hash = make_password(raw_key)
+
+    def verify_api_key(self, raw_key: str) -> bool:
+        from django.contrib.auth.hashers import check_password
+        if not raw_key or not self.api_key_hash:
+            return False
+        return check_password(raw_key, self.api_key_hash)
+
+    def get_connectivity_status(self, offline_after_seconds: int = 180) -> str:
+        if not self.last_heartbeat:
+            return "OFFLINE"
+        delta = (timezone.now() - self.last_heartbeat).total_seconds()
+        return "ONLINE" if delta <= offline_after_seconds else "OFFLINE"
+
+    def __str__(self):
+        return f"{self.device_id} ({self.last_occupancy})"
+
+
+class OccupancyEvent(models.Model):
+    """Idempotent occupancy state transition reported by a HardwareDevice."""
+
+    class EventState(models.TextChoices):
+        OCCUPIED = "OCCUPIED", "Occupied"
+        EMPTY = "EMPTY", "Empty"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    event_uuid = models.UUIDField(unique=True, default=uuid.uuid4)
+    device = models.ForeignKey(
+        HardwareDevice,
+        on_delete=models.CASCADE,
+        related_name="occupancy_events",
+    )
+    occupancy_state = models.CharField(max_length=20, choices=EventState.choices)
+    observed_at = models.DateTimeField()
+    received_at = models.DateTimeField(auto_now_add=True)
+    firmware_version = models.CharField(max_length=50, blank=True, default="")
+    sensor_health = models.CharField(
+        max_length=20,
+        choices=HardwareDevice.SensorHealth.choices,
+        default=HardwareDevice.SensorHealth.OK,
+    )
+
+    class Meta:
+        db_table = "occupancy_events"
+        ordering = ["-observed_at"]
+
+    def __str__(self):
+        return f"{self.device.device_id}: {self.occupancy_state} @ {self.observed_at}"
