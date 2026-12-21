@@ -3419,8 +3419,9 @@ class TimetableGenerateForm(forms.Form):
 
     PRACTICAL_PERIOD_CHOICES = [
         ("ANY", "No Preference / Any Time"),
-        ("AFTERNOON", "Prefer Afternoon (12:00 - 16:00)"),
-        ("MORNING", "Prefer Morning (09:00 - 12:00)"),
+        ("MORNING", "Prefer Morning"),
+        ("AFTERNOON", "Prefer Afternoon"),
+        ("CUSTOM", "Custom Time Range"),
     ]
 
     semester = forms.ModelChoiceField(
@@ -3487,12 +3488,14 @@ class TimetableGenerateForm(forms.Form):
     )
     lunch_break_start = TwelveHourTimeField(
         required=False,
+        initial="01:00 PM",
         widget=TwelveHourTimeInput(
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "e.g. 01:00 PM"}
         ),
     )
     lunch_break_end = TwelveHourTimeField(
         required=False,
+        initial="02:00 PM",
         widget=TwelveHourTimeInput(
             attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white", "placeholder": "e.g. 02:00 PM"}
         ),
@@ -3523,16 +3526,33 @@ class TimetableGenerateForm(forms.Form):
             self.add_error("division", "Selected division does not belong to the chosen semester.")
         elif division and academic_year and division.semester.academic_year != academic_year:
             self.add_error("division", "Selected division does not belong to the chosen academic year.")
+        if cleaned_data.get("prefer_practicals_period") == "CUSTOM":
+            c_start = cleaned_data.get("practical_custom_start")
+            c_end = cleaned_data.get("practical_custom_end")
+            if not c_start or not c_end:
+                self.add_error("prefer_practicals_period", "Please provide both From and To times for Custom Time Range.")
+            elif c_end <= c_start:
+                self.add_error("practical_custom_end", "End time must be later than start time.")
         return cleaned_data
 
     # Preferences & Optimization toggles
     prefer_practicals_period = forms.ChoiceField(
         choices=PRACTICAL_PERIOD_CHOICES,
         initial="MORNING",
-        widget=forms.Select(
-            attrs={"class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"}
-        ),
+        widget=forms.RadioSelect(),
         required=False,
+    )
+    practical_custom_start = TwelveHourTimeField(
+        required=False,
+        widget=TwelveHourTimeInput(
+            attrs={"class": "w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-xl bg-white", "placeholder": "From (e.g. 09:00 AM)"}
+        ),
+    )
+    practical_custom_end = TwelveHourTimeField(
+        required=False,
+        widget=TwelveHourTimeInput(
+            attrs={"class": "w-full px-3 py-2 text-xs text-slate-900 border border-slate-300 rounded-xl bg-white", "placeholder": "To (e.g. 12:00 PM)"}
+        ),
     )
     avoid_teacher_consecutive = forms.BooleanField(
         required=False,
