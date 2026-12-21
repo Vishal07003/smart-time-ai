@@ -1567,6 +1567,134 @@ class StudentMarksheetPDFView(APIView):
         return response
 
 
+def _authenticate_iot_device(request):
+    from academics.models import HardwareDevice
+    device_id = (request.headers.get("X-Device-ID") or "").strip()
+    device_key = (request.headers.get("X-Device-Key") or "").strip()
+    if not device_id or not device_key:
+        return None, Response({"detail": "Missing device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    device = HardwareDevice.objects.filter(device_id=device_id, is_active=True).first()
+    if not device or not device.verify_api_key(device_key):
+        return None, Response({"detail": "Invalid device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    return device, None
+
+
+class IoTHeartbeatView(APIView):
+    """ESP32 + HLK-LD2410C heartbeat endpoint."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        from django.utils import timezone
+        from academics.models import HardwareDevice
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        sensor_health = str(request.data.get("sensor_health", device.sensor_health)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+        wifi_rssi = request.data.get("wifi_rssi", device.wifi_rssi)
+
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        if wifi_rssi is not None:
+            try:
+                device.wifi_rssi = int(wifi_rssi)
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid wifi_rssi."}, status=status.HTTP_400_BAD_REQUEST)
+        device.save(update_fields=["last_heartbeat", "sensor_health", "firmware_version", "wifi_rssi", "updated_at"])
+
+        return Response(
+            {
+                "device_id": device.device_id,
+                "connectivity": device.get_connectivity_status(),
+                "last_occupancy": device.last_occupancy,
+                "sensor_health": device.sensor_health,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class IoTOccupancyEventView(APIView):
+    """Idempotent occupancy state event endpoint for ESP32 + HLK-LD2410C."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        from academics.models import HardwareDevice, OccupancyEvent
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        raw_uuid = request.data.get("event_uuid")
+        if raw_uuid:
+            try:
+                event_uuid = uuid_lib.UUID(str(raw_uuid))
+            except ValueError:
+                return Response({"detail": "Invalid event_uuid."}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            event_uuid = uuid_lib.uuid4()
+
+        existing = OccupancyEvent.objects.filter(event_uuid=event_uuid).first()
+        if existing:
+            return Response(
+                {
+                    "event_uuid": str(existing.event_uuid),
+                    "occupancy_state": existing.occupancy_state,
+                    "duplicate": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        occ_state = str(request.data.get("occupancy_state", "")).upper()
+        if occ_state not in OccupancyEvent.EventState.values:
+            return Response({"detail": "occupancy_state must be OCCUPIED or EMPTY."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sensor_health = str(request.data.get("sensor_health", HardwareDevice.SensorHealth.OK)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        observed_raw = request.data.get("observed_at")
+        observed_at = parse_datetime(str(observed_raw)) if observed_raw else timezone.now()
+        if observed_at is None:
+            return Response({"detail": "Invalid observed_at timestamp."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+
+        ev = OccupancyEvent.objects.create(
+            event_uuid=event_uuid,
+            device=device,
+            occupancy_state=occ_state,
+            observed_at=observed_at,
+            firmware_version=firmware_version,
+            sensor_health=sensor_health,
+        )
+
+        device.last_occupancy = occ_state
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        device.save(update_fields=["last_occupancy", "last_heartbeat", "sensor_health", "firmware_version", "updated_at"])
+
+        return Response(
+            {
+                "event_uuid": str(ev.event_uuid),
+                "occupancy_state": ev.occupancy_state,
+                "duplicate": False,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class ReschedulingConfirmView(APIView):
     """
     Staff-only endpoint to confirm and persist a slot reschedule safely.
@@ -1846,6 +1974,134 @@ class StudentMarksheetPDFView(APIView):
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = f'attachment; filename="marksheet_{student.student_code}.pdf"'
         return response
+
+
+def _authenticate_iot_device(request):
+    from academics.models import HardwareDevice
+    device_id = (request.headers.get("X-Device-ID") or "").strip()
+    device_key = (request.headers.get("X-Device-Key") or "").strip()
+    if not device_id or not device_key:
+        return None, Response({"detail": "Missing device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    device = HardwareDevice.objects.filter(device_id=device_id, is_active=True).first()
+    if not device or not device.verify_api_key(device_key):
+        return None, Response({"detail": "Invalid device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    return device, None
+
+
+class IoTHeartbeatView(APIView):
+    """ESP32 + HLK-LD2410C heartbeat endpoint."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        from django.utils import timezone
+        from academics.models import HardwareDevice
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        sensor_health = str(request.data.get("sensor_health", device.sensor_health)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+        wifi_rssi = request.data.get("wifi_rssi", device.wifi_rssi)
+
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        if wifi_rssi is not None:
+            try:
+                device.wifi_rssi = int(wifi_rssi)
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid wifi_rssi."}, status=status.HTTP_400_BAD_REQUEST)
+        device.save(update_fields=["last_heartbeat", "sensor_health", "firmware_version", "wifi_rssi", "updated_at"])
+
+        return Response(
+            {
+                "device_id": device.device_id,
+                "connectivity": device.get_connectivity_status(),
+                "last_occupancy": device.last_occupancy,
+                "sensor_health": device.sensor_health,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class IoTOccupancyEventView(APIView):
+    """Idempotent occupancy state event endpoint for ESP32 + HLK-LD2410C."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        from academics.models import HardwareDevice, OccupancyEvent
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        raw_uuid = request.data.get("event_uuid")
+        if raw_uuid:
+            try:
+                event_uuid = uuid_lib.UUID(str(raw_uuid))
+            except ValueError:
+                return Response({"detail": "Invalid event_uuid."}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            event_uuid = uuid_lib.uuid4()
+
+        existing = OccupancyEvent.objects.filter(event_uuid=event_uuid).first()
+        if existing:
+            return Response(
+                {
+                    "event_uuid": str(existing.event_uuid),
+                    "occupancy_state": existing.occupancy_state,
+                    "duplicate": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        occ_state = str(request.data.get("occupancy_state", "")).upper()
+        if occ_state not in OccupancyEvent.EventState.values:
+            return Response({"detail": "occupancy_state must be OCCUPIED or EMPTY."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sensor_health = str(request.data.get("sensor_health", HardwareDevice.SensorHealth.OK)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        observed_raw = request.data.get("observed_at")
+        observed_at = parse_datetime(str(observed_raw)) if observed_raw else timezone.now()
+        if observed_at is None:
+            return Response({"detail": "Invalid observed_at timestamp."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+
+        ev = OccupancyEvent.objects.create(
+            event_uuid=event_uuid,
+            device=device,
+            occupancy_state=occ_state,
+            observed_at=observed_at,
+            firmware_version=firmware_version,
+            sensor_health=sensor_health,
+        )
+
+        device.last_occupancy = occ_state
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        device.save(update_fields=["last_occupancy", "last_heartbeat", "sensor_health", "firmware_version", "updated_at"])
+
+        return Response(
+            {
+                "event_uuid": str(ev.event_uuid),
+                "occupancy_state": ev.occupancy_state,
+                "duplicate": False,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class TimetableChangeLogViewSet(viewsets.ReadOnlyModelViewSet):
@@ -2161,6 +2417,134 @@ class StudentMarksheetPDFView(APIView):
         return response
 
 
+def _authenticate_iot_device(request):
+    from academics.models import HardwareDevice
+    device_id = (request.headers.get("X-Device-ID") or "").strip()
+    device_key = (request.headers.get("X-Device-Key") or "").strip()
+    if not device_id or not device_key:
+        return None, Response({"detail": "Missing device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    device = HardwareDevice.objects.filter(device_id=device_id, is_active=True).first()
+    if not device or not device.verify_api_key(device_key):
+        return None, Response({"detail": "Invalid device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    return device, None
+
+
+class IoTHeartbeatView(APIView):
+    """ESP32 + HLK-LD2410C heartbeat endpoint."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        from django.utils import timezone
+        from academics.models import HardwareDevice
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        sensor_health = str(request.data.get("sensor_health", device.sensor_health)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+        wifi_rssi = request.data.get("wifi_rssi", device.wifi_rssi)
+
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        if wifi_rssi is not None:
+            try:
+                device.wifi_rssi = int(wifi_rssi)
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid wifi_rssi."}, status=status.HTTP_400_BAD_REQUEST)
+        device.save(update_fields=["last_heartbeat", "sensor_health", "firmware_version", "wifi_rssi", "updated_at"])
+
+        return Response(
+            {
+                "device_id": device.device_id,
+                "connectivity": device.get_connectivity_status(),
+                "last_occupancy": device.last_occupancy,
+                "sensor_health": device.sensor_health,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class IoTOccupancyEventView(APIView):
+    """Idempotent occupancy state event endpoint for ESP32 + HLK-LD2410C."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        from academics.models import HardwareDevice, OccupancyEvent
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        raw_uuid = request.data.get("event_uuid")
+        if raw_uuid:
+            try:
+                event_uuid = uuid_lib.UUID(str(raw_uuid))
+            except ValueError:
+                return Response({"detail": "Invalid event_uuid."}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            event_uuid = uuid_lib.uuid4()
+
+        existing = OccupancyEvent.objects.filter(event_uuid=event_uuid).first()
+        if existing:
+            return Response(
+                {
+                    "event_uuid": str(existing.event_uuid),
+                    "occupancy_state": existing.occupancy_state,
+                    "duplicate": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        occ_state = str(request.data.get("occupancy_state", "")).upper()
+        if occ_state not in OccupancyEvent.EventState.values:
+            return Response({"detail": "occupancy_state must be OCCUPIED or EMPTY."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sensor_health = str(request.data.get("sensor_health", HardwareDevice.SensorHealth.OK)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        observed_raw = request.data.get("observed_at")
+        observed_at = parse_datetime(str(observed_raw)) if observed_raw else timezone.now()
+        if observed_at is None:
+            return Response({"detail": "Invalid observed_at timestamp."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+
+        ev = OccupancyEvent.objects.create(
+            event_uuid=event_uuid,
+            device=device,
+            occupancy_state=occ_state,
+            observed_at=observed_at,
+            firmware_version=firmware_version,
+            sensor_health=sensor_health,
+        )
+
+        device.last_occupancy = occ_state
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        device.save(update_fields=["last_occupancy", "last_heartbeat", "sensor_health", "firmware_version", "updated_at"])
+
+        return Response(
+            {
+                "event_uuid": str(ev.event_uuid),
+                "occupancy_state": ev.occupancy_state,
+                "duplicate": False,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class TeacherDashboardView(APIView):
     """
     Teacher-only endpoint aggregating real-time personalized dashboard data:
@@ -2420,6 +2804,134 @@ class StudentMarksheetPDFView(APIView):
         return response
 
 
+def _authenticate_iot_device(request):
+    from academics.models import HardwareDevice
+    device_id = (request.headers.get("X-Device-ID") or "").strip()
+    device_key = (request.headers.get("X-Device-Key") or "").strip()
+    if not device_id or not device_key:
+        return None, Response({"detail": "Missing device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    device = HardwareDevice.objects.filter(device_id=device_id, is_active=True).first()
+    if not device or not device.verify_api_key(device_key):
+        return None, Response({"detail": "Invalid device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    return device, None
+
+
+class IoTHeartbeatView(APIView):
+    """ESP32 + HLK-LD2410C heartbeat endpoint."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        from django.utils import timezone
+        from academics.models import HardwareDevice
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        sensor_health = str(request.data.get("sensor_health", device.sensor_health)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+        wifi_rssi = request.data.get("wifi_rssi", device.wifi_rssi)
+
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        if wifi_rssi is not None:
+            try:
+                device.wifi_rssi = int(wifi_rssi)
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid wifi_rssi."}, status=status.HTTP_400_BAD_REQUEST)
+        device.save(update_fields=["last_heartbeat", "sensor_health", "firmware_version", "wifi_rssi", "updated_at"])
+
+        return Response(
+            {
+                "device_id": device.device_id,
+                "connectivity": device.get_connectivity_status(),
+                "last_occupancy": device.last_occupancy,
+                "sensor_health": device.sensor_health,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class IoTOccupancyEventView(APIView):
+    """Idempotent occupancy state event endpoint for ESP32 + HLK-LD2410C."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        from academics.models import HardwareDevice, OccupancyEvent
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        raw_uuid = request.data.get("event_uuid")
+        if raw_uuid:
+            try:
+                event_uuid = uuid_lib.UUID(str(raw_uuid))
+            except ValueError:
+                return Response({"detail": "Invalid event_uuid."}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            event_uuid = uuid_lib.uuid4()
+
+        existing = OccupancyEvent.objects.filter(event_uuid=event_uuid).first()
+        if existing:
+            return Response(
+                {
+                    "event_uuid": str(existing.event_uuid),
+                    "occupancy_state": existing.occupancy_state,
+                    "duplicate": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        occ_state = str(request.data.get("occupancy_state", "")).upper()
+        if occ_state not in OccupancyEvent.EventState.values:
+            return Response({"detail": "occupancy_state must be OCCUPIED or EMPTY."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sensor_health = str(request.data.get("sensor_health", HardwareDevice.SensorHealth.OK)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        observed_raw = request.data.get("observed_at")
+        observed_at = parse_datetime(str(observed_raw)) if observed_raw else timezone.now()
+        if observed_at is None:
+            return Response({"detail": "Invalid observed_at timestamp."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+
+        ev = OccupancyEvent.objects.create(
+            event_uuid=event_uuid,
+            device=device,
+            occupancy_state=occ_state,
+            observed_at=observed_at,
+            firmware_version=firmware_version,
+            sensor_health=sensor_health,
+        )
+
+        device.last_occupancy = occ_state
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        device.save(update_fields=["last_occupancy", "last_heartbeat", "sensor_health", "firmware_version", "updated_at"])
+
+        return Response(
+            {
+                "event_uuid": str(ev.event_uuid),
+                "occupancy_state": ev.occupancy_state,
+                "duplicate": False,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class StudentDashboardView(APIView):
     """
     Student-only endpoint aggregating real-time personalized dashboard data:
@@ -2677,6 +3189,134 @@ class StudentMarksheetPDFView(APIView):
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = f'attachment; filename="marksheet_{student.student_code}.pdf"'
         return response
+
+
+def _authenticate_iot_device(request):
+    from academics.models import HardwareDevice
+    device_id = (request.headers.get("X-Device-ID") or "").strip()
+    device_key = (request.headers.get("X-Device-Key") or "").strip()
+    if not device_id or not device_key:
+        return None, Response({"detail": "Missing device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    device = HardwareDevice.objects.filter(device_id=device_id, is_active=True).first()
+    if not device or not device.verify_api_key(device_key):
+        return None, Response({"detail": "Invalid device credentials."}, status=status.HTTP_401_UNAUTHORIZED)
+    return device, None
+
+
+class IoTHeartbeatView(APIView):
+    """ESP32 + HLK-LD2410C heartbeat endpoint."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        from django.utils import timezone
+        from academics.models import HardwareDevice
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        sensor_health = str(request.data.get("sensor_health", device.sensor_health)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+        wifi_rssi = request.data.get("wifi_rssi", device.wifi_rssi)
+
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        if wifi_rssi is not None:
+            try:
+                device.wifi_rssi = int(wifi_rssi)
+            except (TypeError, ValueError):
+                return Response({"detail": "Invalid wifi_rssi."}, status=status.HTTP_400_BAD_REQUEST)
+        device.save(update_fields=["last_heartbeat", "sensor_health", "firmware_version", "wifi_rssi", "updated_at"])
+
+        return Response(
+            {
+                "device_id": device.device_id,
+                "connectivity": device.get_connectivity_status(),
+                "last_occupancy": device.last_occupancy,
+                "sensor_health": device.sensor_health,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class IoTOccupancyEventView(APIView):
+    """Idempotent occupancy state event endpoint for ESP32 + HLK-LD2410C."""
+    authentication_classes = []
+    permission_classes = []
+
+    def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from django.utils import timezone
+        from django.utils.dateparse import parse_datetime
+        from academics.models import HardwareDevice, OccupancyEvent
+
+        device, err = _authenticate_iot_device(request)
+        if err is not None:
+            return err
+
+        raw_uuid = request.data.get("event_uuid")
+        if raw_uuid:
+            try:
+                event_uuid = uuid_lib.UUID(str(raw_uuid))
+            except ValueError:
+                return Response({"detail": "Invalid event_uuid."}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            event_uuid = uuid_lib.uuid4()
+
+        existing = OccupancyEvent.objects.filter(event_uuid=event_uuid).first()
+        if existing:
+            return Response(
+                {
+                    "event_uuid": str(existing.event_uuid),
+                    "occupancy_state": existing.occupancy_state,
+                    "duplicate": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        occ_state = str(request.data.get("occupancy_state", "")).upper()
+        if occ_state not in OccupancyEvent.EventState.values:
+            return Response({"detail": "occupancy_state must be OCCUPIED or EMPTY."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sensor_health = str(request.data.get("sensor_health", HardwareDevice.SensorHealth.OK)).upper()
+        if sensor_health not in HardwareDevice.SensorHealth.values:
+            return Response({"detail": "Invalid sensor_health."}, status=status.HTTP_400_BAD_REQUEST)
+
+        observed_raw = request.data.get("observed_at")
+        observed_at = parse_datetime(str(observed_raw)) if observed_raw else timezone.now()
+        if observed_at is None:
+            return Response({"detail": "Invalid observed_at timestamp."}, status=status.HTTP_400_BAD_REQUEST)
+
+        firmware_version = str(request.data.get("firmware_version", device.firmware_version or ""))[:50]
+
+        ev = OccupancyEvent.objects.create(
+            event_uuid=event_uuid,
+            device=device,
+            occupancy_state=occ_state,
+            observed_at=observed_at,
+            firmware_version=firmware_version,
+            sensor_health=sensor_health,
+        )
+
+        device.last_occupancy = occ_state
+        device.last_heartbeat = timezone.now()
+        device.sensor_health = sensor_health
+        device.firmware_version = firmware_version
+        device.save(update_fields=["last_occupancy", "last_heartbeat", "sensor_health", "firmware_version", "updated_at"])
+
+        return Response(
+            {
+                "event_uuid": str(ev.event_uuid),
+                "occupancy_state": ev.occupancy_state,
+                "duplicate": False,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 

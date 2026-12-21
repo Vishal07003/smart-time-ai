@@ -11,6 +11,8 @@ from .views import (
     ExamScheduleViewSet,
     FCMDeviceRegisterView,
     FCMDeviceUnregisterView,
+    IoTHeartbeatView,
+    IoTOccupancyEventView,
     LaboratoryViewSet,
     NotificationViewSet,
     ProgramViewSet,
@@ -124,6 +126,16 @@ urlpatterns = [
         "notifications/devices/unregister/",
         FCMDeviceUnregisterView.as_view(),
         name="fcm-device-unregister",
+    ),
+    path(
+        "iot/heartbeat/",
+        IoTHeartbeatView.as_view(),
+        name="iot-heartbeat",
+    ),
+    path(
+        "iot/occupancy/",
+        IoTOccupancyEventView.as_view(),
+        name="iot-occupancy",
     ),
 ] + router.urls
 
