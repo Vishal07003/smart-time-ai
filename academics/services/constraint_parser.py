@@ -22,6 +22,7 @@ class ConstraintType(str, Enum):
     PRACTICAL_FIRST = "PRACTICAL_FIRST"
     COMPACT_SCHEDULE = "COMPACT_SCHEDULE"
     SESSION_TIME_PREFERENCE = "SESSION_TIME_PREFERENCE"
+    MAX_PRACTICALS_PER_DAY = "MAX_PRACTICALS_PER_DAY"
 
 
 class ConstraintMode(str, Enum):
@@ -75,6 +76,12 @@ class StructuredConstraint:
     start_time: Optional[str] = None
     end_time: Optional[str] = None
     time_range: Optional[str] = None
+    max_count: Optional[int] = None
+    hard_or_soft: Optional[str] = None
+    intent: Optional[str] = None
+    confidence: Optional[float] = None
+    scope: Optional[Dict[str, Any]] = None
+    parameters: Optional[Dict[str, Any]] = None
     raw_instruction: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
 
@@ -88,14 +95,28 @@ class ParseResult:
     """Result of parsing and validating a natural-language constraint."""
     success: bool
     constraint: Optional[StructuredConstraint] = None
+    constraints: List[StructuredConstraint] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     raw_llm_response: Optional[Any] = None
+    clarification_required: bool = False
+    clarification_reason: Optional[str] = None
+    retryable_error: bool = False
+
+    def __post_init__(self):
+        if not self.constraints and self.constraint is not None:
+            self.constraints = [self.constraint]
+        elif self.constraints and self.constraint is None:
+            self.constraint = self.constraints[0]
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "success": self.success,
             "constraint": self.constraint.to_dict() if self.constraint else None,
+            "constraints": [c.to_dict() for c in self.constraints],
             "errors": self.errors,
+            "clarification_required": self.clarification_required,
+            "clarification_reason": self.clarification_reason,
+            "retryable_error": self.retryable_error,
         }
 
 
@@ -118,6 +139,49 @@ class ConstraintParserService:
     def __init__(self, llm_provider: Optional[Callable[[str, Optional[ParsingContext]], Dict[str, Any]]] = None):
         self.llm_provider = llm_provider
 
+    def _build_nlu_system_prompt(self, context: Optional[ParsingContext]) -> str:
+        teachers = [t.get("name") for t in (context.teachers if context else []) if t.get("name")]
+        subjects = [f"{s.get('code', '')} {s.get('name', '')}".strip() for s in (context.subjects if context else [])]
+        divisions = [d.get("name") for d in (context.divisions if context else []) if d.get("name")]
+        return (
+            "You are a timetable constraint parser for a college scheduling system. "
+            "Understand English, Hindi, and Hinglish instructions. "
+            "Extract one or more structured constraints as JSON.\n"
+            "Supported constraint_type values:\n"
+            "- MAX_PRACTICALS_PER_DAY: limit practical sessions per division per day (set parameters.max_count, hard_or_soft='HARD').\n"
+            "- PRACTICAL_FIRST: prefer/require practicals before lectures on the same day (hard_or_soft='SOFT' unless mandatory).\n"
+            "- COMPACT_SCHEDULE: minimize gaps between classes.\n"
+            "- SESSION_TIME_PREFERENCE: prefer/avoid MORNING/AFTERNOON/EVENING or start_time/end_time for PRACTICAL/LECTURE.\n"
+            "- TEACHER_TIME_RESTRICTION / TEACHER_DAY_RESTRICTION: teacher availability on day/time.\n"
+            "- SUBJECT_DAY_RESTRICTION / SUBJECT_TIME_PREFERENCE: subject scheduling on day/time.\n"
+            "- DIVISION_TIME_RESTRICTION: division availability on specific days and time_range/start_time/end_time.\n"
+            f"Known teachers: {teachers}\n"
+            f"Known subjects: {subjects}\n"
+            f"Known divisions: {divisions}\n"
+            "Return ONLY a JSON object with:\n"
+            "{\n"
+            '  "clarification_required": false,\n'
+            '  "clarification_reason": null,\n'
+            '  "constraints": [\n'
+            "    {\n"
+            '      "intent": "short description",\n'
+            '      "constraint_type": "...",\n'
+            '      "mode": "PREFER" or "AVOID",\n'
+            '      "hard_or_soft": "HARD" or "SOFT",\n'
+            '      "confidence": 0.95,\n'
+            '      "scope": {"division": null, "teacher": null, "subject": null},\n'
+            '      "parameters": {"max_count": null, "day": null, "days": null, "time_range": null, "start_time": null, "end_time": null, "session_type": null}\n'
+            "    }\n"
+            "  ]\n"
+            "}\n"
+            "Only set clarification_required=true if essential information is genuinely missing or ambiguous (e.g. 'Schedule it there' with no reference). "
+            "Do NOT ask for a weekday or clock time when the instruction is general (e.g. 'one practical per day', 'practicals in morning')."
+        )
+
+    def _call_configured_llm(self, raw_text: str, context: Optional[ParsingContext]) -> Dict[str, Any]:
+        from academics.services.llm_provider import call_llm_json
+        return call_llm_json(self._build_nlu_system_prompt(context), raw_text)
+
     def parse(
         self,
         instruction: str,
@@ -127,10 +191,12 @@ class ConstraintParserService:
         """
         Parses a natural-language constraint instruction and validates it.
         If `llm_output` is provided directly, validates the pre-parsed dictionary.
-        Otherwise, uses the configured LLM provider or rule-based parser.
+        Otherwise, uses the configured LLM provider (no silent regex fallback on LLM failure),
+        or the rule-based parser when no LLM is configured.
         """
+        from academics.services.llm_provider import LLMProviderError, is_llm_configured
+
         raw_text = (instruction or "").strip()
-        errors: List[str] = []
 
         # 1. Handle pre-supplied or LLM output
         data: Optional[Dict[str, Any]] = None
@@ -155,22 +221,97 @@ class ConstraintParserService:
         elif self.llm_provider is not None:
             try:
                 data = self.llm_provider(raw_text, context)
+            except LLMProviderError as e:
+                return ParseResult(
+                    success=False,
+                    errors=[str(e)],
+                    retryable_error=e.retryable,
+                )
             except Exception as e:
                 return ParseResult(
                     success=False,
                     errors=[f"LLM Provider execution error: {str(e)}"],
+                    retryable_error=True,
+                )
+        elif is_llm_configured():
+            try:
+                data = self._call_configured_llm(raw_text, context)
+            except LLMProviderError as e:
+                return ParseResult(
+                    success=False,
+                    errors=[str(e)],
+                    retryable_error=e.retryable,
                 )
         else:
-            # Rule-based / pattern NLU fallback
+            # Rule-based / pattern NLU fallback (only when no LLM is configured)
             data = self._rule_based_parse(raw_text, context)
             if data is None:
                 return ParseResult(
                     success=False,
                     errors=[f"Could not extract a supported timetable constraint from: '{raw_text}'."],
+                    clarification_required=True,
+                    clarification_reason=f"Could not understand: '{raw_text}'. Please rephrase.",
                 )
 
-        # 2. Validate structured data
+        # 2. Handle clarification_required from LLM
+        if isinstance(data, dict) and data.get("clarification_required"):
+            reason = str(data.get("clarification_reason") or "Requirement clarification needed.")
+            return ParseResult(
+                success=False,
+                errors=[reason],
+                clarification_required=True,
+                clarification_reason=reason,
+                raw_llm_response=data,
+            )
+
+        # 3. Handle multi-constraint wrapper {"constraints": [...]}
+        if isinstance(data, dict) and isinstance(data.get("constraints"), list):
+            items = data["constraints"]
+            if not items:
+                return ParseResult(
+                    success=False,
+                    errors=[f"No constraints extracted from: '{raw_text}'."],
+                    raw_llm_response=data,
+                )
+            parsed_constraints: List[StructuredConstraint] = []
+            all_errors: List[str] = []
+            for item in items:
+                flat = self._flatten_llm_item(item)
+                res = self.validate_constraint_data(flat, context=context, raw_text=raw_text)
+                if res.success and res.constraint is not None:
+                    parsed_constraints.append(res.constraint)
+                else:
+                    all_errors.extend(res.errors)
+            if all_errors or not parsed_constraints:
+                return ParseResult(
+                    success=False,
+                    errors=all_errors or ["Failed to validate extracted constraints."],
+                    raw_llm_response=data,
+                )
+            return ParseResult(
+                success=True,
+                constraint=parsed_constraints[0],
+                constraints=parsed_constraints,
+                raw_llm_response=data,
+            )
+
+        # 4. Validate single structured data
         return self.validate_constraint_data(data, context=context, raw_text=raw_text)
+
+    def _flatten_llm_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        """Flatten nested LLM schema {intent, constraint_type, scope, parameters, hard_or_soft, confidence}."""
+        if not isinstance(item, dict):
+            return {}
+        flat = dict(item)
+        scope = item.get("scope") if isinstance(item.get("scope"), dict) else {}
+        params = item.get("parameters") if isinstance(item.get("parameters"), dict) else {}
+        for k, v in scope.items():
+            if k not in flat or flat[k] is None:
+                flat[k] = v
+        for k, v in params.items():
+            if k not in flat or flat[k] is None:
+                flat[k] = v
+        return flat
 
     def validate_constraint_data(
         self,
@@ -342,12 +483,30 @@ class ConstraintParserService:
             if not norm_start_time and not normalized_time_range and not normalized_day:
                 errors.append(f"{normalized_type} requires 'time_range', 'start_time', or 'day'.")
 
+        elif normalized_type == ConstraintType.MAX_PRACTICALS_PER_DAY.value:
+            raw_max = data.get("max_count", 1)
+            try:
+                max_count_val = int(raw_max) if raw_max is not None else 1
+                if max_count_val < 0:
+                    errors.append("MAX_PRACTICALS_PER_DAY requires a non-negative integer 'max_count'.")
+            except (TypeError, ValueError):
+                errors.append("MAX_PRACTICALS_PER_DAY requires an integer 'max_count'.")
+
         if errors:
             return ParseResult(
                 success=False,
                 errors=errors,
                 raw_llm_response=data,
             )
+
+        max_count_val = None
+        if normalized_type == ConstraintType.MAX_PRACTICALS_PER_DAY.value:
+            raw_max = data.get("max_count", 1)
+            max_count_val = int(raw_max) if raw_max is not None else 1
+
+        hard_or_soft = data.get("hard_or_soft")
+        if not hard_or_soft:
+            hard_or_soft = "HARD" if normalized_type == ConstraintType.MAX_PRACTICALS_PER_DAY.value else "SOFT"
 
         constraint = StructuredConstraint(
             constraint_type=normalized_type,
@@ -363,6 +522,12 @@ class ConstraintParserService:
             start_time=norm_start_time,
             end_time=norm_end_time,
             time_range=normalized_time_range,
+            max_count=max_count_val,
+            hard_or_soft=str(hard_or_soft).upper(),
+            intent=data.get("intent"),
+            confidence=data.get("confidence"),
+            scope=data.get("scope"),
+            parameters=data.get("parameters"),
             raw_instruction=raw_text or data.get("raw_instruction"),
             metadata=data.get("metadata", {}),
         )
@@ -776,7 +941,23 @@ class ConstraintParserService:
                 "mode": "PREFER",
             }
 
-        if session_type and not matched_teacher and not matched_subject and not matched_division:
+        has_prac_first_kw = any(
+            kw in lower
+            for kw in (
+                "first",
+                "1st",
+                "pehle",
+                "pahle",
+                "followed by lecture",
+                "followed by lectures",
+                "before lecture",
+                "before lectures",
+                "then lecture",
+                "then lectures",
+                "afterwards",
+            )
+        )
+        if session_type and (time_range or start_time or day) and not has_prac_first_kw and not matched_teacher and not matched_subject and not matched_division:
             return {
                 "constraint_type": ConstraintType.SESSION_TIME_PREFERENCE.value,
                 "session_type": session_type,
@@ -839,19 +1020,49 @@ class ConstraintParserService:
                     "mode": mode,
                 }
 
-        if (
-            ("practical" in lower or "lab" in lower)
-            and any(kw in lower for kw in ("first", "1st", "pehle", "pahle"))
-            and not day
-            and not time_range
+        multi_constraints: List[Dict[str, Any]] = []
+        has_prac = "practical" in lower or "lab" in lower
+
+        if has_prac and (time_range or start_time) and not matched_division:
+            multi_constraints.append({
+                "constraint_type": ConstraintType.SESSION_TIME_PREFERENCE.value,
+                "session_type": "PRACTICAL",
+                "time_range": time_range,
+                "start_time": start_time,
+                "end_time": end_time,
+                "mode": mode,
+                "hard_or_soft": "SOFT",
+            })
+
+        if has_prac and any(
+            kw in lower
+            for kw in (
+                "first",
+                "1st",
+                "pehle",
+                "pahle",
+                "followed by lecture",
+                "followed by lectures",
+                "before lecture",
+                "before lectures",
+                "then lecture",
+                "then lectures",
+                "afterwards",
+            )
         ):
-            return {
+            multi_constraints.append({
                 "constraint_type": ConstraintType.PRACTICAL_FIRST.value,
                 "priority": "SOFT",
                 "mode": "PREFER",
-            }
+                "hard_or_soft": "SOFT",
+            })
 
-        if matched_division:
+        if len(multi_constraints) > 1:
+            return {"constraints": multi_constraints}
+        if len(multi_constraints) == 1:
+            return multi_constraints[0]
+
+        if matched_division and (day or days or time_range or start_time):
             return {
                 "constraint_type": ConstraintType.DIVISION_TIME_RESTRICTION.value,
                 "division": matched_division,
