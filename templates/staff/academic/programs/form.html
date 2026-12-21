@@ -255,6 +255,58 @@
             </script>
             {% endif %}
 
+            {% if schedule_recommendations %}
+            <div class="rounded-2xl bg-slate-50/80 border border-slate-200 p-5 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <h3 class="text-sm font-bold text-slate-900">Smart Schedule Recommendations</h3>
+                        <p class="text-xs text-slate-500">Calculated from curriculum hours, practical durations, and lunch boundaries. Review and apply before saving.</p>
+                    </div>
+                    <div class="flex items-center gap-2 text-xs font-semibold">
+                        <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700">
+                            Usable: {{ schedule_recommendations.usable_slots_per_day }} slots/day
+                        </span>
+                        <span class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700">
+                            Granularity: {{ schedule_recommendations.recommended_granularity }}m
+                        </span>
+                    </div>
+                </div>
+
+                {% if schedule_recommendations.warnings %}
+                <div class="space-y-1.5">
+                    {% for w in schedule_recommendations.warnings %}
+                    <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">{{ w }}</div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+
+                {% if schedule_recommendations.recommendations %}
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {% for rec in schedule_recommendations.recommendations %}
+                    <div class="p-4 rounded-xl bg-white border border-slate-200 flex flex-col justify-between gap-3">
+                        <div>
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-slate-800">{{ rec.label }}</span>
+                                <span class="text-[11px] font-semibold text-indigo-600">Suggested: {{ rec.recommended }}</span>
+                            </div>
+                            <p class="text-[11px] text-slate-500 mt-1">Current: {{ rec.current }} — {{ rec.reason }}</p>
+                        </div>
+                        <button type="button"
+                                onclick="var el = document.getElementById('id_{{ rec.key }}'); if (el) { el.value = '{{ rec.value }}'; el.dispatchEvent(new Event('change')); }"
+                                class="self-start px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition cursor-pointer">
+                            Apply Recommendation
+                        </button>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% elif schedule_recommendations.status_message %}
+                <p class="text-xs text-slate-700 bg-white border border-slate-200 rounded-xl p-3">
+                    {{ schedule_recommendations.status_message }}
+                </p>
+                {% endif %}
+            </div>
+            {% endif %}
+
             <div class="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
                 <a href="{% url 'staff:academic_programs' %}" class="px-4 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition">
                     Cancel
