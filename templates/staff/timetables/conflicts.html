@@ -136,10 +136,10 @@
                             <!-- Involving Slots -->
                             <div class="text-[11px] text-slate-500 flex flex-wrap items-center gap-2">
                                 {% if c.slot %}
-                                    <span>Slot A: <strong>{{ c.slot.subject.code }}</strong> ({{ c.slot.day }} {{ c.slot.start_time|time:"H:i" }}-{{ c.slot.end_time|time:"H:i" }})</span>
+                                    <span>Slot A: <strong>{{ c.slot.subject.code }}</strong> ({{ c.slot.day }} {{ c.slot.start_time|time:"h:i A" }}-{{ c.slot.end_time|time:"h:i A" }})</span>
                                 {% endif %}
                                 {% if c.conflicting_slot %}
-                                    <span>&bull; Slot B: <strong>{{ c.conflicting_slot.subject.code }}</strong> ({{ c.conflicting_slot.day }} {{ c.conflicting_slot.start_time|time:"H:i" }}-{{ c.conflicting_slot.end_time|time:"H:i" }})</span>
+                                    <span>&bull; Slot B: <strong>{{ c.conflicting_slot.subject.code }}</strong> ({{ c.conflicting_slot.day }} {{ c.conflicting_slot.start_time|time:"h:i A" }}-{{ c.conflicting_slot.end_time|time:"h:i A" }})</span>
                                 {% endif %}
                             </div>
                         </div>
