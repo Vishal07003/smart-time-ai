@@ -7288,16 +7288,57 @@ class TeacherAvailabilityManageView(StaffRequiredMixin, View):
         availability = None
         if availability_id:
             availability = get_object_or_404(TeacherAvailability, id=availability_id, teacher=teacher)
-        form = TeacherAvailabilityForm(instance=availability, teacher=teacher, data=request.POST)
-        if form.is_valid():
-            slot = form.save(commit=False)
-            slot.teacher = teacher
-            slot.save()
-            messages.success(
-                request,
-                f"Availability slot for {slot.day} ({slot.start_time.strftime('%H:%M')} - {slot.end_time.strftime('%H:%M')}) saved.",
-            )
-            return redirect("staff:teacher_availability", teacher_id=teacher.id)
+            form = TeacherAvailabilityForm(instance=availability, teacher=teacher, data=request.POST)
+            if form.is_valid():
+                slot = form.save(commit=False)
+                slot.teacher = teacher
+                slot.save()
+                messages.success(
+                    request,
+                    f"Availability slot for {slot.day} ({slot.start_time.strftime('%H:%M')} - {slot.end_time.strftime('%H:%M')}) saved.",
+                )
+                return redirect("staff:teacher_availability", teacher_id=teacher.id)
+        else:
+            selected_days = [d.strip().upper() for d in request.POST.getlist("days") if d.strip()]
+            if not selected_days and not request.POST.get("day"):
+                messages.error(request, "Please select at least one day of the week.")
+                form = TeacherAvailabilityForm(teacher=teacher, data=request.POST)
+            elif selected_days:
+                valid_forms = []
+                error_msgs = []
+                for day_val in selected_days:
+                    post_copy = request.POST.copy()
+                    post_copy["day"] = day_val
+                    f = TeacherAvailabilityForm(teacher=teacher, data=post_copy)
+                    if f.is_valid():
+                        valid_forms.append(f)
+                    else:
+                        errs = "; ".join(str(e) for el in f.errors.values() for e in el)
+                        error_msgs.append(f"{day_val}: {errs}")
+                if error_msgs:
+                    for msg in error_msgs:
+                        messages.error(request, msg)
+                    form = TeacherAvailabilityForm(teacher=teacher, data=request.POST)
+                else:
+                    with transaction.atomic():
+                        for f in valid_forms:
+                            slot = f.save(commit=False)
+                            slot.teacher = teacher
+                            slot.save()
+                    messages.success(request, f"Availability saved for {len(valid_forms)} day(s).")
+                    return redirect("staff:teacher_availability", teacher_id=teacher.id)
+            else:
+                form = TeacherAvailabilityForm(teacher=teacher, data=request.POST)
+                if form.is_valid():
+                    slot = form.save(commit=False)
+                    slot.teacher = teacher
+                    slot.save()
+                    messages.success(
+                        request,
+                        f"Availability slot for {slot.day} ({slot.start_time.strftime('%H:%M')} - {slot.end_time.strftime('%H:%M')}) saved.",
+                    )
+                    return redirect("staff:teacher_availability", teacher_id=teacher.id)
+
         availabilities = TeacherAvailability.objects.filter(teacher=teacher).order_by("day", "start_time")
         return render(
             request,
@@ -11167,11 +11208,6 @@ class TimetablePublishView(StaffRequiredMixin, View):
 
         return redirect("staff:timetable_detail", id=timetable.id)
 
-
-
-
-
-
 class AcademicSubjectBulkView(StaffRequiredMixin, View):
     """
     Bulk curriculum & division-wise teacher assignment matrix for a selected Semester.
@@ -11308,8 +11344,340 @@ class ReschedulingManageView(StaffRequiredMixin, View):
         return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
 
 
-class SubstitutionManageView(StaffRequiredMixin, View):
-    template_name = "staff/timetables/substitutions.html"
+class TimetableChangeLogView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/history.html"
+
+    def get(self, request, *args, **kwargs):
+        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+
+
+class StaffNotificationListView(StaffRequiredMixin, View):
+    template_name = "staff/notifications/list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Notification
+        notifications = list(
+            Notification.objects.filter(recipient=request.user).order_by("-created_at")[:100]
+        )
+        unread_count = sum(1 for n in notifications if not n.is_read)
+        return render(
+            request,
+            self.template_name,
+            {
+                "notifications": notifications,
+                "unread_count": unread_count,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from academics.models import Notification
+        from academics.services.fcm_service import FCMService
+        from accounts.models import User
+
+        action = request.POST.get("action", "")
+        if action == "mark_all_read":
+            Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
+            messages.success(request, "All notifications marked as read.")
+            return redirect("staff:notifications")
+
+        if action == "send":
+            target_role = request.POST.get("target_role", "ALL").upper()
+            title = (request.POST.get("title") or "").strip()
+            body = (request.POST.get("message") or "").strip()
+            if not title or not body:
+                messages.error(request, "Title and message are required.")
+                return redirect("staff:notifications")
+
+            qs = User.objects.filter(is_active=True)
+            if target_role in ("TEACHER", "STUDENT", "STAFF"):
+                qs = qs.filter(role=target_role)
+            else:
+                qs = qs.filter(role__in=["TEACHER", "STUDENT", "STAFF"])
+
+            sent_count = 0
+            for user in qs:
+                try:
+                    FCMService.create_notification_with_push(
+                        recipient=user,
+                        title=title,
+                        message=body,
+                        notification_type=Notification.NotificationType.GENERAL,
+                    )
+                except Exception:
+                    Notification.objects.create(
+                        recipient=user,
+                        title=title,
+                        message=body,
+                        notification_type=Notification.NotificationType.GENERAL,
+                    )
+                sent_count += 1
+
+            messages.success(request, f"Notification sent to {sent_count} user(s).")
+            return redirect("staff:notifications")
+
+        return redirect("staff:notifications")
+
+
+class StaffNotificationOpenView(StaffRequiredMixin, View):
+    def get(self, request, id, *args, **kwargs):
+        from academics.models import Notification
+
+        notif = get_object_or_404(Notification, id=id, recipient=request.user)
+        if not notif.is_read:
+            notif.is_read = True
+            notif.save(update_fields=["is_read"])
+
+        if notif.notification_type in (
+            Notification.NotificationType.SUBSTITUTION_ASSIGNED,
+            Notification.NotificationType.SUBSTITUTION_ACCEPTED,
+            Notification.NotificationType.SUBSTITUTION_DECLINED,
+        ):
+            return redirect("staff:substitutions")
+        return redirect("staff:notifications")
+
+
+class StaffHardwareMonitoringView(StaffRequiredMixin, View):
+    template_name = "staff/hardware/list.html"
+
+    def get(self, request, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory
+        devices = list(HardwareDevice.objects.select_related("room", "laboratory").all())
+        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
+        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
+
+        online_count = sum(1 for d in devices if d.get_connectivity_status() == "ONLINE")
+        offline_count = len(devices) - online_count
+        occupied_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.OCCUPIED)
+        empty_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.EMPTY)
+        unknown_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.UNKNOWN)
+
+        new_api_key = request.session.pop("new_hardware_api_key", None)
+        new_device_id = request.session.pop("new_hardware_device_id", None)
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "devices": devices,
+                "rooms": rooms,
+                "laboratories": laboratories,
+                "online_count": online_count,
+                "offline_count": offline_count,
+                "occupied_count": occupied_count,
+                "empty_count": empty_count,
+                "unknown_count": unknown_count,
+                "new_api_key": new_api_key,
+                "new_device_id": new_device_id,
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        import secrets
+        from academics.models import Classroom, HardwareDevice, Laboratory
+
+        device_id = (request.POST.get("device_id") or "").strip()
+        room_id = (request.POST.get("room_id") or "").strip() or None
+        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
+        if not device_id:
+            messages.error(request, "Device ID is required.")
+            return redirect("staff:hardware_monitoring")
+        if bool(room_id) == bool(lab_id):
+            messages.error(request, "Select exactly one of Classroom or Laboratory.")
+            return redirect("staff:hardware_monitoring")
+        if HardwareDevice.objects.filter(device_id=device_id).exists():
+            messages.error(request, f"Device '{device_id}' already exists.")
+            return redirect("staff:hardware_monitoring")
+
+        room = Classroom.objects.filter(id=room_id).first() if room_id else None
+        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
+        if (room_id and not room) or (lab_id and not lab):
+            messages.error(request, "Selected Classroom or Laboratory does not exist.")
+            return redirect("staff:hardware_monitoring")
+
+        raw_key = secrets.token_urlsafe(24)
+        dev = HardwareDevice(device_id=device_id, room=room, laboratory=lab)
+        dev.set_api_key(raw_key)
+        dev.save()
+
+        request.session["new_hardware_api_key"] = raw_key
+        request.session["new_hardware_device_id"] = dev.device_id
+        messages.success(request, f"Device '{dev.device_id}' registered.")
+        return redirect("staff:hardware_monitoring")
+
+
+class StaffHardwareDetailView(StaffRequiredMixin, View):
+    template_name = "staff/hardware/detail.html"
+
+    def get(self, request, id, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory, OccupancyEvent
+        device = get_object_or_404(HardwareDevice.objects.select_related("room", "laboratory"), id=id)
+        events = list(OccupancyEvent.objects.filter(device=device).order_by("-observed_at")[:50])
+        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
+        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
+        return render(
+            request,
+            self.template_name,
+            {
+                "device": device,
+                "events": events,
+                "rooms": rooms,
+                "laboratories": laboratories,
+                "connectivity": device.get_connectivity_status(),
+            },
+        )
+
+    def post(self, request, id, *args, **kwargs):
+        from academics.models import Classroom, HardwareDevice, Laboratory
+        device = get_object_or_404(HardwareDevice, id=id)
+        room_id = (request.POST.get("room_id") or "").strip() or None
+        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
+        if bool(room_id) == bool(lab_id):
+            messages.error(request, "Select exactly one of Classroom or Laboratory.")
+            return redirect("staff:hardware_detail", id=device.id)
+        room = Classroom.objects.filter(id=room_id).first() if room_id else None
+        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
+        if (room_id and not room) or (lab_id and not lab):
+            messages.error(request, "Selected Classroom or Laboratory does not exist.")
+            return redirect("staff:hardware_detail", id=device.id)
+        device.room = room
+        device.laboratory = lab
+        device.is_active = request.POST.get("is_active") == "on"
+        device.save(update_fields=["room", "laboratory", "is_active", "updated_at"])
+        messages.success(request, f"Device '{device.device_id}' updated.")
+        return redirect("staff:hardware_detail", id=device.id)
+
+
+class AcademicSubjectBulkView(StaffRequiredMixin, View):
+    """
+    Bulk curriculum & division-wise teacher assignment matrix for a selected Semester.
+    """
+
+    template_name = "staff/academic/subjects/curriculum_matrix.html"
+
+    def get(self, request, *args, **kwargs):
+        prog_id = request.GET.get("program", "").strip()
+        sem_id = request.GET.get("semester", "").strip()
+        acad_year = request.GET.get("academic_year", "").strip()
+
+        programs = Program.objects.select_related("department").all().order_by("name")
+        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
+        if prog_id:
+            semesters = semesters.filter(program_id=prog_id)
+
+        selected_sem = semesters.filter(id=sem_id).first() if sem_id else semesters.first()
+        if selected_sem and not acad_year:
+            acad_year = selected_sem.academic_year
+
+        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
+        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
+        teachers = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
+        academic_years = list(
+            Semester.objects.values_list("academic_year", flat=True).distinct().order_by("-academic_year")
+        )
+        if acad_year and acad_year not in academic_years:
+            academic_years.insert(0, acad_year)
+
+        existing_map = {}
+        if selected_sem and subjects and divisions:
+            ts_qs = TeacherSubject.objects.filter(
+                subject__in=subjects,
+                division__in=divisions,
+                academic_year=acad_year,
+            )
+            for ts in ts_qs:
+                existing_map[(ts.subject_id, ts.division_id)] = ts.teacher_id
+
+        matrix_rows = [
+            {
+                "subject": subj,
+                "cells": [
+                    {
+                        "division": div,
+                        "teacher_id": existing_map.get((subj.id, div.id)),
+                    }
+                    for div in divisions
+                ],
+            }
+            for subj in subjects
+        ]
+
+        total_lec_hours = sum((s.weekly_lectures or 0) for s in subjects)
+        total_prac_hours = sum(
+            (s.weekly_practicals or 0) * max(1, round((s.practical_duration_minutes or 60) / 60))
+            for s in subjects
+        )
+        total_req_hours = total_lec_hours + total_prac_hours
+        available_hours = 36
+        remaining_hours = available_hours - total_req_hours
+
+        context = {
+            "programs": programs,
+            "semesters": semesters,
+            "selected_sem": selected_sem,
+            "divisions": divisions,
+            "subjects": subjects,
+            "teachers": teachers,
+            "academic_years": academic_years,
+            "matrix_rows": matrix_rows,
+            "workload_summary": {
+                "lecture_hours": total_lec_hours,
+                "practical_hours": total_prac_hours,
+                "required_hours": total_req_hours,
+                "available_hours": available_hours,
+                "remaining_hours": remaining_hours,
+                "exceeds_capacity": total_req_hours > available_hours,
+            },
+            "current_program": prog_id,
+            "current_semester": str(selected_sem.id) if selected_sem else "",
+            "current_academic_year": acad_year,
+            "back_url": reverse("staff:academic_subjects"),
+        }
+        return render(request, self.template_name, context)
+
+    def post(self, request, *args, **kwargs):
+        prog_id = request.POST.get("program_id", "").strip()
+        sem_id = request.POST.get("semester_id", "").strip()
+        acad_year = request.POST.get("academic_year", "").strip()
+
+        with transaction.atomic():
+            for key, val in request.POST.items():
+                if not key.startswith("assign_"):
+                    continue
+                parts = key.split("_", 2)
+                if len(parts) != 3:
+                    continue
+                _, subj_id, div_id = parts
+                teacher_id = val.strip()
+                if teacher_id:
+                    TeacherSubject.objects.update_or_create(
+                        subject_id=subj_id,
+                        division_id=div_id,
+                        academic_year=acad_year,
+                        defaults={"teacher_id": teacher_id},
+                    )
+                else:
+                    TeacherSubject.objects.filter(
+                        subject_id=subj_id,
+                        division_id=div_id,
+                        academic_year=acad_year,
+                    ).delete()
+
+        messages.success(request, "Curriculum assignments saved.")
+        redirect_url = reverse("staff:academic_subject_bulk")
+        params = []
+        if prog_id:
+            params.append(f"program={prog_id}")
+        if sem_id:
+            params.append(f"semester={sem_id}")
+        if acad_year:
+            params.append(f"academic_year={acad_year}")
+        if params:
+            redirect_url = f"{redirect_url}?{'&'.join(params)}"
+        return redirect(redirect_url)
+
+
+class ReschedulingManageView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/rescheduling.html"
 
     def get(self, request, *args, **kwargs):
         return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
@@ -11525,354 +11893,79 @@ class TimetableVersionHistoryView(StaffRequiredMixin, View):
         return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
 
 
-class AcademicSubjectBulkView(StaffRequiredMixin, View):
-    """
-    Bulk curriculum & division-wise teacher assignment matrix for a selected Semester.
-    """
-
-    template_name = "staff/academic/subjects/curriculum_matrix.html"
-
-    def get(self, request, *args, **kwargs):
-        prog_id = request.GET.get("program", "").strip()
-        sem_id = request.GET.get("semester", "").strip()
-        acad_year = request.GET.get("academic_year", "").strip()
-
-        programs = Program.objects.select_related("department").all().order_by("name")
-        semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
-        if prog_id:
-            semesters = semesters.filter(program_id=prog_id)
-
-        selected_sem = semesters.filter(id=sem_id).first() if sem_id else semesters.first()
-        if selected_sem and not acad_year:
-            acad_year = selected_sem.academic_year
-
-        divisions = list(Division.objects.filter(semester=selected_sem).order_by("name")) if selected_sem else []
-        subjects = list(selected_sem.subjects.all().order_by("code")) if selected_sem else []
-        teachers = TeacherProfile.objects.filter(status=TeacherProfile.Status.ACTIVE).select_related("user").order_by("user__first_name", "user__username")
-        academic_years = list(
-            Semester.objects.values_list("academic_year", flat=True).distinct().order_by("-academic_year")
-        )
-        if acad_year and acad_year not in academic_years:
-            academic_years.insert(0, acad_year)
-
-        existing_map = {}
-        if selected_sem and subjects and divisions:
-            ts_qs = TeacherSubject.objects.filter(
-                subject__in=subjects,
-                division__in=divisions,
-                academic_year=acad_year,
-            )
-            for ts in ts_qs:
-                existing_map[(ts.subject_id, ts.division_id)] = ts.teacher_id
-
-        matrix_rows = [
-            {
-                "subject": subj,
-                "cells": [
-                    {
-                        "division": div,
-                        "teacher_id": existing_map.get((subj.id, div.id)),
-                    }
-                    for div in divisions
-                ],
-            }
-            for subj in subjects
-        ]
-
-        total_lec_hours = sum((s.weekly_lectures or 0) for s in subjects)
-        total_prac_hours = sum(
-            (s.weekly_practicals or 0) * max(1, round((s.practical_duration_minutes or 60) / 60))
-            for s in subjects
-        )
-        total_req_hours = total_lec_hours + total_prac_hours
-        available_hours = 36
-        remaining_hours = available_hours - total_req_hours
-
-        context = {
-            "programs": programs,
-            "semesters": semesters,
-            "selected_sem": selected_sem,
-            "divisions": divisions,
-            "subjects": subjects,
-            "teachers": teachers,
-            "academic_years": academic_years,
-            "matrix_rows": matrix_rows,
-            "workload_summary": {
-                "lecture_hours": total_lec_hours,
-                "practical_hours": total_prac_hours,
-                "required_hours": total_req_hours,
-                "available_hours": available_hours,
-                "remaining_hours": remaining_hours,
-                "exceeds_capacity": total_req_hours > available_hours,
-            },
-            "current_program": prog_id,
-            "current_semester": str(selected_sem.id) if selected_sem else "",
-            "current_academic_year": acad_year,
-            "back_url": reverse("staff:academic_subjects"),
-        }
-        return render(request, self.template_name, context)
-
-    def post(self, request, *args, **kwargs):
-        prog_id = request.POST.get("program_id", "").strip()
-        sem_id = request.POST.get("semester_id", "").strip()
-        acad_year = request.POST.get("academic_year", "").strip()
-
-        with transaction.atomic():
-            for key, val in request.POST.items():
-                if not key.startswith("assign_"):
-                    continue
-                parts = key.split("_", 2)
-                if len(parts) != 3:
-                    continue
-                _, subj_id, div_id = parts
-                teacher_id = val.strip()
-                if teacher_id:
-                    TeacherSubject.objects.update_or_create(
-                        subject_id=subj_id,
-                        division_id=div_id,
-                        academic_year=acad_year,
-                        defaults={"teacher_id": teacher_id},
-                    )
-                else:
-                    TeacherSubject.objects.filter(
-                        subject_id=subj_id,
-                        division_id=div_id,
-                        academic_year=acad_year,
-                    ).delete()
-
-        messages.success(request, "Curriculum assignments saved.")
-        redirect_url = reverse("staff:academic_subject_bulk")
-        params = []
-        if prog_id:
-            params.append(f"program={prog_id}")
-        if sem_id:
-            params.append(f"semester={sem_id}")
-        if acad_year:
-            params.append(f"academic_year={acad_year}")
-        if params:
-            redirect_url = f"{redirect_url}?{'&'.join(params)}"
-        return redirect(redirect_url)
-
-
-class ReschedulingManageView(StaffRequiredMixin, View):
-    template_name = "staff/timetables/rescheduling.html"
-
-    def get(self, request, *args, **kwargs):
-        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
-
-
 class SubstitutionManageView(StaffRequiredMixin, View):
     template_name = "staff/timetables/substitutions.html"
 
     def get(self, request, *args, **kwargs):
-        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+        from academics.models import TeacherLeave
+        from academics.services.substitute_service import SubstituteSuggestionService
 
-
-class TimetableChangeLogView(StaffRequiredMixin, View):
-    template_name = "staff/timetables/history.html"
-
-    def get(self, request, *args, **kwargs):
-        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
-
-
-class StaffNotificationListView(StaffRequiredMixin, View):
-    template_name = "staff/notifications/list.html"
-
-    def get(self, request, *args, **kwargs):
-        from academics.models import Notification
-        notifications = list(
-            Notification.objects.filter(recipient=request.user).order_by("-created_at")[:100]
+        pending_leaves = list(
+            TeacherLeave.objects.filter(status=TeacherLeave.Status.PENDING)
+            .select_related("teacher", "teacher__user")
+            .order_by("start_date", "created_at")
         )
-        unread_count = sum(1 for n in notifications if not n.is_read)
+        approved_leaves = list(
+            TeacherLeave.objects.filter(status=TeacherLeave.Status.APPROVED)
+            .select_related("teacher", "teacher__user")
+            .order_by("-start_date", "-created_at")
+        )
+
+        leave_id = (request.GET.get("leave") or "").strip()
+        selected_leave = None
+        suggestions_data = None
+        if leave_id:
+            selected_leave = get_object_or_404(
+                TeacherLeave.objects.select_related("teacher", "teacher__user"),
+                id=leave_id,
+                status=TeacherLeave.Status.APPROVED,
+            )
+        elif approved_leaves:
+            selected_leave = approved_leaves[0]
+
+        if selected_leave is not None:
+            suggestions_data = SubstituteSuggestionService.get_suggestions_for_leave(selected_leave)
+
         return render(
             request,
             self.template_name,
             {
-                "notifications": notifications,
-                "unread_count": unread_count,
+                "pending_leaves": pending_leaves,
+                "approved_leaves": approved_leaves,
+                "selected_leave": selected_leave,
+                "suggestions_data": suggestions_data,
+                "back_url": reverse("staff:timetables"),
             },
         )
 
     def post(self, request, *args, **kwargs):
-        from academics.models import Notification
-        from academics.services.fcm_service import FCMService
-        from accounts.models import User
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from academics.services.substitute_service import SubstituteSuggestionService
 
-        action = request.POST.get("action", "")
-        if action == "mark_all_read":
-            Notification.objects.filter(recipient=request.user, is_read=False).update(is_read=True)
-            messages.success(request, "All notifications marked as read.")
-            return redirect("staff:notifications")
+        slot_id = (request.POST.get("slot_id") or "").strip()
+        leave_id = (request.POST.get("leave_id") or "").strip()
+        substitute_teacher_id = (request.POST.get("substitute_teacher_id") or "").strip()
+        reason = (request.POST.get("reason") or "").strip()
 
-        if action == "send":
-            target_role = request.POST.get("target_role", "ALL").upper()
-            title = (request.POST.get("title") or "").strip()
-            body = (request.POST.get("message") or "").strip()
-            if not title or not body:
-                messages.error(request, "Title and message are required.")
-                return redirect("staff:notifications")
-
-            qs = User.objects.filter(is_active=True)
-            if target_role in ("TEACHER", "STUDENT", "STAFF"):
-                qs = qs.filter(role=target_role)
-            else:
-                qs = qs.filter(role__in=["TEACHER", "STUDENT", "STAFF"])
-
-            sent_count = 0
-            for user in qs:
-                try:
-                    FCMService.create_notification_with_push(
-                        recipient=user,
-                        title=title,
-                        message=body,
-                        notification_type=Notification.NotificationType.GENERAL,
-                    )
-                except Exception:
-                    Notification.objects.create(
-                        recipient=user,
-                        title=title,
-                        message=body,
-                        notification_type=Notification.NotificationType.GENERAL,
-                    )
-                sent_count += 1
-
-            messages.success(request, f"Notification sent to {sent_count} user(s).")
-            return redirect("staff:notifications")
-
-        return redirect("staff:notifications")
-
-
-class StaffNotificationOpenView(StaffRequiredMixin, View):
-    def get(self, request, id, *args, **kwargs):
-        from academics.models import Notification
-
-        notif = get_object_or_404(Notification, id=id, recipient=request.user)
-        if not notif.is_read:
-            notif.is_read = True
-            notif.save(update_fields=["is_read"])
-
-        if notif.notification_type in (
-            Notification.NotificationType.SUBSTITUTION_ASSIGNED,
-            Notification.NotificationType.SUBSTITUTION_ACCEPTED,
-            Notification.NotificationType.SUBSTITUTION_DECLINED,
-        ):
+        if not slot_id or not substitute_teacher_id:
+            messages.error(request, "Timetable slot and substitute teacher are required.")
             return redirect("staff:substitutions")
-        return redirect("staff:notifications")
 
+        try:
+            SubstituteSuggestionService.confirm_substitution(
+                slot_id=slot_id,
+                substitute_teacher_id=substitute_teacher_id,
+                reason=reason,
+                assigned_by=request.user,
+                teacher_leave_id=leave_id or None,
+            )
+            messages.success(request, "Substitute teacher assigned successfully.")
+        except DjangoValidationError as exc:
+            err_msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, f"Could not assign substitute: {err_msg}")
+        except Exception as exc:
+            messages.error(request, f"Could not assign substitute: {exc}")
 
-class StaffHardwareMonitoringView(StaffRequiredMixin, View):
-    template_name = "staff/hardware/list.html"
-
-    def get(self, request, *args, **kwargs):
-        from academics.models import Classroom, HardwareDevice, Laboratory
-        devices = list(HardwareDevice.objects.select_related("room", "laboratory").all())
-        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
-        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
-
-        online_count = sum(1 for d in devices if d.get_connectivity_status() == "ONLINE")
-        offline_count = len(devices) - online_count
-        occupied_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.OCCUPIED)
-        empty_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.EMPTY)
-        unknown_count = sum(1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.UNKNOWN)
-
-        new_api_key = request.session.pop("new_hardware_api_key", None)
-        new_device_id = request.session.pop("new_hardware_device_id", None)
-
-        return render(
-            request,
-            self.template_name,
-            {
-                "devices": devices,
-                "rooms": rooms,
-                "laboratories": laboratories,
-                "online_count": online_count,
-                "offline_count": offline_count,
-                "occupied_count": occupied_count,
-                "empty_count": empty_count,
-                "unknown_count": unknown_count,
-                "new_api_key": new_api_key,
-                "new_device_id": new_device_id,
-            },
-        )
-
-    def post(self, request, *args, **kwargs):
-        import secrets
-        from academics.models import Classroom, HardwareDevice, Laboratory
-
-        device_id = (request.POST.get("device_id") or "").strip()
-        room_id = (request.POST.get("room_id") or "").strip() or None
-        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
-        if not device_id:
-            messages.error(request, "Device ID is required.")
-            return redirect("staff:hardware_monitoring")
-        if bool(room_id) == bool(lab_id):
-            messages.error(request, "Select exactly one of Classroom or Laboratory.")
-            return redirect("staff:hardware_monitoring")
-        if HardwareDevice.objects.filter(device_id=device_id).exists():
-            messages.error(request, f"Device '{device_id}' already exists.")
-            return redirect("staff:hardware_monitoring")
-
-        room = Classroom.objects.filter(id=room_id).first() if room_id else None
-        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
-        if (room_id and not room) or (lab_id and not lab):
-            messages.error(request, "Selected Classroom or Laboratory does not exist.")
-            return redirect("staff:hardware_monitoring")
-
-        raw_key = secrets.token_urlsafe(24)
-        dev = HardwareDevice(device_id=device_id, room=room, laboratory=lab)
-        dev.set_api_key(raw_key)
-        dev.save()
-
-        request.session["new_hardware_api_key"] = raw_key
-        request.session["new_hardware_device_id"] = dev.device_id
-        messages.success(request, f"Device '{dev.device_id}' registered.")
-        return redirect("staff:hardware_monitoring")
-
-
-class StaffHardwareDetailView(StaffRequiredMixin, View):
-    template_name = "staff/hardware/detail.html"
-
-    def get(self, request, id, *args, **kwargs):
-        from academics.models import Classroom, HardwareDevice, Laboratory, OccupancyEvent
-        device = get_object_or_404(HardwareDevice.objects.select_related("room", "laboratory"), id=id)
-        events = list(OccupancyEvent.objects.filter(device=device).order_by("-observed_at")[:50])
-        rooms = list(Classroom.objects.all().order_by("building", "room_number"))
-        laboratories = list(Laboratory.objects.all().order_by("building", "lab_number"))
-        return render(
-            request,
-            self.template_name,
-            {
-                "device": device,
-                "events": events,
-                "rooms": rooms,
-                "laboratories": laboratories,
-                "connectivity": device.get_connectivity_status(),
-            },
-        )
-
-    def post(self, request, id, *args, **kwargs):
-        from academics.models import Classroom, HardwareDevice, Laboratory
-        device = get_object_or_404(HardwareDevice, id=id)
-        room_id = (request.POST.get("room_id") or "").strip() or None
-        lab_id = (request.POST.get("laboratory_id") or "").strip() or None
-        if bool(room_id) == bool(lab_id):
-            messages.error(request, "Select exactly one of Classroom or Laboratory.")
-            return redirect("staff:hardware_detail", id=device.id)
-        room = Classroom.objects.filter(id=room_id).first() if room_id else None
-        lab = Laboratory.objects.filter(id=lab_id).first() if lab_id else None
-        if (room_id and not room) or (lab_id and not lab):
-            messages.error(request, "Selected Classroom or Laboratory does not exist.")
-            return redirect("staff:hardware_detail", id=device.id)
-        device.room = room
-        device.laboratory = lab
-        device.is_active = request.POST.get("is_active") == "on"
-        device.save(update_fields=["room", "laboratory", "is_active", "updated_at"])
-        messages.success(request, f"Device '{device.device_id}' updated.")
-        return redirect("staff:hardware_detail", id=device.id)
-
-
-class TimetableVersionHistoryView(StaffRequiredMixin, View):
-    template_name = "staff/timetables/version_history.html"
-
-    def get(self, request, *args, **kwargs):
-        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+        if leave_id:
+            return redirect(f"{reverse('staff:substitutions')}?leave={leave_id}")
+        return redirect("staff:substitutions")
