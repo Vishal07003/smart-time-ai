@@ -51,9 +51,9 @@
                 {% csrf_token %}
 
                 {% if form.non_field_errors %}
-                    <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+                    <div class="hidden" aria-hidden="true">
                         {% for error in form.non_field_errors %}
-                            <p>{{ error }}</p>
+                            <span class="st-toast-source" data-msg="{{ error }}" data-type="error"></span>
                         {% endfor %}
                     </div>
                 {% endif %}
