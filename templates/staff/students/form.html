@@ -92,16 +92,9 @@
 
             <!-- Non-field Errors -->
             {% if form.non_field_errors %}
-                <div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
+                <div class="hidden" aria-hidden="true">
                     {% for error in form.non_field_errors %}
-                        <div class="flex items-center gap-2">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-rose-600 flex-shrink-0">
-                                <circle cx="12" cy="12" r="10"></circle>
-                                <line x1="12" y1="8" x2="12" y2="12"></line>
-                                <line x1="12" y1="16" x2="12.01" y2="16"></line>
-                            </svg>
-                            <span>{{ error }}</span>
-                        </div>
+                        <span class="st-toast-source" data-msg="{{ error }}" data-type="error"></span>
                     {% endfor %}
                 </div>
             {% endif %}
