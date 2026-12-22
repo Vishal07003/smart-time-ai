@@ -395,9 +395,9 @@ class TimetableGenerationService:
 
         teachers_data: List[Dict[str, Any]] = []
         for t_id, t_profile in all_assigned_teachers_dict.items():
-            # Weekly availability slot restrictions removed (Phase T13): teachers are
-            # available throughout their working hours unless committed to external PUBLISHED slots.
-            availabilities = []
+            availabilities = list(
+                TeacherAvailability.objects.filter(teacher=t_profile, is_available=False)
+            )
             # Cross-program/semester protection: treat external PUBLISHED slots as unavailable
             from types import SimpleNamespace
             target_sem_id = divisions[0].semester_id if divisions else None
