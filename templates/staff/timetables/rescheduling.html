@@ -11,7 +11,7 @@
                 <option value="">-- Select a Published Slot --</option>
                 {% for sl in published_slots %}
                 <option value="{{ sl.id }}" {% if selected_slot and selected_slot.id == sl.id %}selected{% endif %}>
-                    {{ sl.day }} {{ sl.start_time|time:"H:i" }}-{{ sl.end_time|time:"H:i" }} | {{ sl.subject.code }} | Div {{ sl.division.name }} | {{ sl.teacher.user.get_full_name|default:sl.teacher.user.username }}
+                    {{ sl.day }} {{ sl.start_time|time:"h:i A" }}-{{ sl.end_time|time:"h:i A" }} | {{ sl.subject.code }} | Div {{ sl.division.name }} | {{ sl.teacher.user.get_full_name|default:sl.teacher.user.username }}
                 </option>
                 {% endfor %}
             </select>
@@ -86,7 +86,7 @@
                     {% for r in recent_reschedules %}
                     <tr>
                         <td class="py-2.5 pr-4">{{ r.original_slot.subject.code }} ({{ r.original_slot.division.name }})</td>
-                        <td class="py-2.5 pr-4">{{ r.new_day }} {{ r.new_start_time|time:"H:i" }}–{{ r.new_end_time|time:"H:i" }}</td>
+                        <td class="py-2.5 pr-4">{{ r.new_day }} {{ r.new_start_time|time:"h:i A" }}–{{ r.new_end_time|time:"h:i A" }}</td>
                         <td class="py-2.5 pr-4">{{ r.new_teacher.user.get_full_name|default:r.new_teacher.user.username }}</td>
                         <td class="py-2.5 pr-4">
                             {% if r.new_timetable %}
