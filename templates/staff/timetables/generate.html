@@ -30,59 +30,31 @@
         </div>
 
         {% if generation_failed %}
-            <div class="p-4 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 space-y-3">
-                <div class="font-bold flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-                    <span>Generation Failed ({{ solver_status|default:"INFEASIBLE" }})</span>
-                </div>
+            <div class="hidden" aria-hidden="true">
                 {% if errors or conflicts %}
-                    <div class="space-y-1">
-                        <div class="font-semibold text-red-800">Confirmed Errors</div>
-                        <ul class="list-disc list-inside space-y-1 pl-1">
-                            {% for err in errors %}
-                                <li>{{ err }}</li>
-                            {% endfor %}
-                            {% for c in conflicts %}
-                                <li>{{ c }}</li>
-                            {% endfor %}
-                        </ul>
-                    </div>
+                    {% for err in errors %}
+                        <span class="st-toast-source" data-msg="Generation Failed ({{ solver_status|default:'INFEASIBLE' }}): {{ err }}" data-type="error"></span>
+                    {% endfor %}
+                    {% for c in conflicts %}
+                        <span class="st-toast-source" data-msg="Conflict: {{ c }}" data-type="error"></span>
+                    {% endfor %}
                 {% endif %}
                 {% if diagnostics %}
-                    <div class="space-y-2 pt-2 border-t border-red-200/70">
-                        <div class="font-semibold text-amber-900">Diagnostic Hints (Estimated Bottlenecks)</div>
-                        <div class="space-y-2">
-                            {% for d in diagnostics %}
-                                <div class="p-2.5 rounded-lg bg-white/80 border border-red-200/80 text-slate-700 space-y-1">
-                                    <div class="flex flex-wrap items-center gap-2">
-                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase {% if d.severity == 'ERROR' %}bg-rose-100 text-rose-700{% else %}bg-amber-100 text-amber-800{% endif %}">{{ d.severity|default:"INFO" }}</span>
-                                        {% if d.confidence %}<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">Confidence: {{ d.confidence }}</span>{% endif %}
-                                        {% if d.related_resource %}<span class="text-[10px] font-medium text-slate-500">{{ d.related_resource }}</span>{% endif %}
-                                    </div>
-                                    <div class="font-medium text-slate-800">{{ d.message }}</div>
-                                    {% if d.suggestion %}<div class="text-[11px] text-indigo-700">Suggestion: {{ d.suggestion }}</div>{% endif %}
-                                </div>
-                            {% endfor %}
-                        </div>
-                    </div>
+                    {% for d in diagnostics %}
+                        <span class="st-toast-source" data-msg="{{ d.message }}{% if d.suggestion %} — Suggestion: {{ d.suggestion }}{% endif %}" data-type="{% if d.severity == 'ERROR' %}error{% else %}warning{% endif %}"></span>
+                    {% endfor %}
                 {% endif %}
                 {% if not errors and not conflicts and not diagnostics %}
-                    <p>No valid schedule could be found under the current constraints. Review teacher assignments, availability, and schedule settings.</p>
+                    <span class="st-toast-source" data-msg="Generation Failed ({{ solver_status|default:'INFEASIBLE' }}): No valid schedule could be found under the current constraints." data-type="error"></span>
                 {% endif %}
             </div>
         {% endif %}
 
         {% if parse_errors %}
-            <div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-2">
-                <div class="font-bold flex items-center gap-2">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
-                    <span>Requirement Clarification Needed</span>
-                </div>
-                <ul class="list-disc list-inside space-y-1 pl-1">
-                    {% for p_err in parse_errors %}
-                        <li>{{ p_err }}</li>
-                    {% endfor %}
-                </ul>
+            <div class="hidden" aria-hidden="true">
+                {% for p_err in parse_errors %}
+                    <span class="st-toast-source" data-msg="{{ p_err }}" data-type="warning"></span>
+                {% endfor %}
             </div>
         {% endif %}
 
@@ -90,13 +62,10 @@
             {% csrf_token %}
 
             {% if form.errors %}
-            <div id="formErrorBanner" class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1">
-                <p class="font-bold">Please fix the following form validation errors:</p>
-                <ul class="list-disc list-inside space-y-0.5">
-                    {% for field, errs in form.errors.items %}
-                        <li><strong>{{ field }}:</strong> {{ errs|join:", " }}</li>
-                    {% endfor %}
-                </ul>
+            <div class="hidden" aria-hidden="true">
+                {% for field, errs in form.errors.items %}
+                    <span class="st-toast-source" data-msg="{{ field }}: {{ errs|join:', ' }}" data-type="error"></span>
+                {% endfor %}
             </div>
             {% endif %}
 
@@ -493,7 +462,7 @@
                     <div class="rounded-lg bg-white border border-slate-200/70 p-2.5 text-xs space-y-1">
                         <div class="flex items-center justify-between font-semibold text-slate-900">
                             <span>{{ slot.subject.name }} ({{ slot.subject.code }})</span>
-                            <span class="text-[11px] text-indigo-600">{{ slot.start_time|time:"H:i" }}–{{ slot.end_time|time:"H:i" }}</span>
+                            <span class="text-[11px] text-indigo-600">{{ slot.start_time|time:"h:i A" }}–{{ slot.end_time|time:"h:i A" }}</span>
                         </div>
                         <div class="text-[11px] text-slate-600">
                             Teacher: {{ slot.teacher.user.get_full_name|default:slot.teacher.user.username }}
