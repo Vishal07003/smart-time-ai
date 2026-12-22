@@ -333,12 +333,58 @@
 
             <!-- Page Body with 24px consistent padding -->
             <main class="flex-1 p-4 sm:p-6 overflow-x-hidden">
+                <div id="st-toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 w-full max-w-sm pointer-events-none px-4 sm:px-0" aria-live="polite" aria-atomic="true"></div>
+                <script>
+                (function() {
+                    var COLORS = {
+                        error:   'bg-red-50 text-red-800 border-red-200',
+                        warning: 'bg-amber-50 text-amber-800 border-amber-200',
+                        success: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+                        info:    'bg-indigo-50 text-indigo-800 border-indigo-200'
+                    };
+                    window.showToast = function(message, type) {
+                        var container = document.getElementById('st-toast-container');
+                        if (!container || !message) return;
+                        var kind = (type || 'info').toLowerCase();
+                        if (kind.indexOf('error') !== -1 || kind.indexOf('danger') !== -1) kind = 'error';
+                        else if (kind.indexOf('warn') !== -1) kind = 'warning';
+                        else if (kind.indexOf('success') !== -1) kind = 'success';
+                        else kind = 'info';
+
+                        var el = document.createElement('div');
+                        el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+                        el.className = 'pointer-events-auto flex items-start justify-between gap-3 px-4 py-3 rounded-xl border shadow-lg text-xs font-medium transition-opacity duration-200 ' + COLORS[kind];
+                        var text = document.createElement('span');
+                        text.className = 'leading-relaxed';
+                        text.textContent = message;
+                        var btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.setAttribute('aria-label', 'Dismiss');
+                        btn.className = 'text-current opacity-60 hover:opacity-100 font-bold text-sm leading-none flex-shrink-0 cursor-pointer';
+                        btn.textContent = '\u00d7';
+                        btn.addEventListener('click', function() { el.remove(); });
+                        el.appendChild(text);
+                        el.appendChild(btn);
+                        container.appendChild(el);
+
+                        var ttl = kind === 'error' ? 6500 : 4500;
+                        setTimeout(function() {
+                            el.style.opacity = '0';
+                            setTimeout(function() { el.remove(); }, 220);
+                        }, ttl);
+                    };
+                    document.addEventListener('DOMContentLoaded', function() {
+                        document.querySelectorAll('.st-toast-source').forEach(function(node) {
+                            window.showToast(node.dataset.msg || '', node.dataset.type || 'info');
+                            node.remove();
+                        });
+                    });
+                })();
+                </script>
                 {% if messages %}
-                    <div class="mb-5 space-y-2">
+                    <div class="hidden" aria-hidden="true">
                         {% for message in messages %}
-                            <div class="p-3.5 rounded-lg text-xs font-medium {% if message.tags == 'error' %}bg-red-50 text-red-700 border border-red-200{% elif message.tags == 'success' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-indigo-50 text-indigo-700 border border-indigo-200{% endif %}">
-                                {{ message }}
-                            </div>
+                            <span class="st-toast-source" data-msg="{{ message }}" data-type="{{ message.tags }}"></span>
                         {% endfor %}
                     </div>
                 {% endif %}
@@ -709,7 +755,7 @@
       hourOpts += '<option value="' + hs + '"' + (hs === parsed.h ? ' selected' : '') + '>' + hs + '</option>';
     }
     var minOpts = '';
-    for (var m = 0; m < 60; m++) {
+    for (var m = 0; m < 60; m += 5) {
       var ms = pad(m);
       minOpts += '<option value="' + ms + '"' + (ms === parsed.min ? ' selected' : '') + '>' + ms + '</option>';
     }
