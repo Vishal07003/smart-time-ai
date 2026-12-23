@@ -171,7 +171,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <!-- Versions -->
             <a href="{% url 'staff:timetable_versions' id=timetable.id %}" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition" title="All Versions">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                <span>Versions</span>
+                <span>Versions ({{ version_count }})</span>
             </a>
 
             <!-- Add Slot (if not archived) -->
@@ -188,7 +188,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <!-- Optimize Button -->
             {% if timetable.status != "PUBLISHED" and timetable.status != "ARCHIVED" %}
                 <div class="inline-flex items-center gap-2">
-                    <button id="optimizeBtn" type="button" onclick="openGlobalConfirmModal('optimizeForm', 'Optimize Timetable', 'Are you sure you want to run solver optimization for this timetable? This will create a fresh optimized timetable draft.', 'Optimize Now', 'bg-indigo-600 hover:bg-indigo-700')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-xs transition">
+                    <button id="optimizeBtn" type="button" onclick="openOptimizeConfirm()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-70 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-xs transition">
                         <svg id="optimizeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                         <svg id="optimizeSpinner" class="hidden animate-spin" width="15" height="15" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>
                         <span id="optimizeLabel">Optimize</span>
@@ -200,14 +200,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 </form>
                 <script>
                 (function() {
-                    var form = document.getElementById('optimizeForm');
-                    if (!form) return;
                     var submitted = false;
-                    form.addEventListener('submit', function(e) {
-                        if (submitted) {
-                            e.preventDefault();
-                            return;
-                        }
+                    function startOptimizeLoading() {
+                        if (submitted) return false;
                         submitted = true;
                         var btn = document.getElementById('optimizeBtn');
                         var icon = document.getElementById('optimizeIcon');
@@ -219,7 +214,16 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (spinner) spinner.classList.remove('hidden');
                         if (label) label.textContent = 'Optimizing...';
                         if (status) status.classList.remove('hidden');
-                    });
+                        return true;
+                    }
+                    window.openOptimizeConfirm = function() {
+                        if (submitted) return;
+                        openGlobalConfirmModal('optimizeForm', 'Optimize Timetable', 'Are you sure you want to run solver optimization for this timetable? This will create a fresh optimized timetable draft.', 'Optimize Now', 'bg-indigo-600 hover:bg-indigo-700');
+                        var confirmBtn = document.getElementById('globalConfirmBtn');
+                        if (confirmBtn) {
+                            confirmBtn.addEventListener('click', startOptimizeLoading, { once: true });
+                        }
+                    };
                 })();
                 </script>
             {% endif %}
