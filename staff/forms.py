@@ -341,7 +341,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -699,7 +699,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -1256,7 +1256,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -1577,7 +1577,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -1878,7 +1878,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -2058,7 +2058,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -2177,7 +2177,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -2466,7 +2466,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -2666,7 +2666,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -2839,7 +2839,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -3017,7 +3017,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -3181,7 +3181,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -3348,7 +3348,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -3717,7 +3717,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
@@ -3919,7 +3919,7 @@ class ProgramScheduleConfigForm(forms.Form):
         candidate.lunch_start = cleaned.get("lunch_start")
         candidate.lunch_end = cleaned.get("lunch_end")
         candidate.break_intervals = breaks
-        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 2
+        candidate.default_practical_periods = cleaned.get("default_practical_periods") or 1
         try:
             candidate.clean()
         except DjangoValidationError as exc:
