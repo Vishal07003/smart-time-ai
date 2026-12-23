@@ -355,7 +355,7 @@ class ReschedulingSuggestionService:
         orig_day = slot.day
         orig_start = slot.start_time
         orig_end = slot.end_time
-        required_capacity = cls.resolve_required_capacity(division, batch) or 30
+        required_capacity = cls.resolve_required_capacity(division, None) or 30
 
         # 1. Qualified Teachers for Subject
         qualified_teacher_profiles = list(
@@ -508,7 +508,7 @@ class ReschedulingSuggestionService:
                     continue  # Already handled above
 
                 # Division must be free at this time
-                if not cls.is_division_available_at(division, batch, day, start_t, end_t, exclude_slot_id=slot.id):
+                if not cls.is_division_available_at(division, None, day, start_t, end_t, exclude_slot_id=slot.id):
                     continue
 
                 # Check original teacher at new time (Priority 3: ALTERNATIVE_TIME)

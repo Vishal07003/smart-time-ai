@@ -5732,8 +5732,158 @@ class AcademicSubjectBulkView(StaffRequiredMixin, View):
 class ReschedulingManageView(StaffRequiredMixin, View):
     template_name = "staff/timetables/rescheduling.html"
 
+    def _build_context(self, selected_slot=None, suggestions_data=None, error_msg=None):
+        from academics.models import SlotReschedule
+
+        published_slots = (
+            TimetableSlot.objects.filter(timetable__status=Timetable.Status.PUBLISHED)
+            .exclude(status=TimetableSlot.Status.CANCELLED)
+            .select_related(
+                "timetable",
+                "timetable__semester",
+                "timetable__semester__program",
+                "subject",
+                "division",
+                "teacher",
+                "teacher__user",
+                "classroom",
+                "laboratory",
+            )
+            .order_by("day", "start_time", "subject__code")
+        )
+        recent_reschedules = (
+            SlotReschedule.objects.select_related(
+                "original_slot",
+                "original_slot__subject",
+                "original_slot__division",
+                "new_teacher",
+                "new_teacher__user",
+                "new_classroom",
+                "new_laboratory",
+                "new_timetable",
+                "created_by",
+            )
+            .order_by("-created_at")[:25]
+        )
+        return {
+            "back_url": reverse("staff:timetables"),
+            "published_slots": published_slots,
+            "selected_slot": selected_slot,
+            "suggestions_data": suggestions_data,
+            "error_msg": error_msg,
+            "recent_reschedules": recent_reschedules,
+        }
+
     def get(self, request, *args, **kwargs):
-        return render(request, self.template_name, {"back_url": reverse("staff:timetables")})
+        import uuid as uuid_lib
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from academics.services.rescheduling_service import ReschedulingSuggestionService
+
+        slot_param = (request.GET.get("slot") or "").strip()
+        selected_slot = None
+        suggestions_data = None
+        error_msg = None
+
+        if slot_param:
+            try:
+                slot_uuid = uuid_lib.UUID(slot_param)
+            except ValueError:
+                error_msg = "Invalid slot identifier."
+            else:
+                selected_slot = (
+                    TimetableSlot.objects.select_related(
+                        "timetable",
+                        "subject",
+                        "division",
+                        "teacher",
+                        "teacher__user",
+                        "classroom",
+                        "laboratory",
+                    )
+                    .filter(id=slot_uuid)
+                    .first()
+                )
+                if not selected_slot:
+                    error_msg = "Selected timetable slot does not exist."
+                elif selected_slot.timetable.status != Timetable.Status.PUBLISHED:
+                    error_msg = "Rescheduling suggestions are only available for PUBLISHED timetable slots."
+                else:
+                    try:
+                        suggestions_data = ReschedulingSuggestionService.get_suggestions_for_slot(selected_slot.id)
+                    except DjangoValidationError as exc:
+                        error_msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+
+        return render(
+            request,
+            self.template_name,
+            self._build_context(
+                selected_slot=selected_slot,
+                suggestions_data=suggestions_data,
+                error_msg=error_msg,
+            ),
+        )
+
+    def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from academics.services.rescheduling_service import ReschedulingSuggestionService
+
+        slot_id = (request.POST.get("slot_id") or "").strip()
+        teacher_id = (request.POST.get("teacher_id") or "").strip()
+        day = (request.POST.get("day") or "").strip()
+        start_time = (request.POST.get("start_time") or "").strip()
+        end_time = (request.POST.get("end_time") or "").strip()
+        classroom_id = (request.POST.get("classroom_id") or "").strip() or None
+        laboratory_id = (request.POST.get("laboratory_id") or "").strip() or None
+        reason = (request.POST.get("reason") or "").strip()
+
+        def _redirect_to_slot(sid):
+            base = reverse("staff:rescheduling")
+            return redirect(f"{base}?slot={sid}" if sid else base)
+
+        try:
+            uuid_lib.UUID(slot_id)
+            uuid_lib.UUID(teacher_id)
+            if classroom_id:
+                uuid_lib.UUID(classroom_id)
+            if laboratory_id:
+                uuid_lib.UUID(laboratory_id)
+        except ValueError:
+            messages.error(request, "Invalid rescheduling identifier submitted.")
+            return _redirect_to_slot(None)
+
+        try:
+            result = ReschedulingSuggestionService.confirm_reschedule(
+                slot_id=slot_id,
+                teacher_id=teacher_id,
+                day=day,
+                start_time=start_time,
+                end_time=end_time,
+                classroom_id=classroom_id,
+                laboratory_id=laboratory_id,
+                reason=reason,
+                user=request.user,
+            )
+        except DjangoValidationError as exc:
+            if hasattr(exc, "message_dict"):
+                err_text = "; ".join(
+                    f"{k}: {', '.join(v)}" if isinstance(v, list) else f"{k}: {v}"
+                    for k, v in exc.message_dict.items()
+                )
+            else:
+                err_text = "; ".join(exc.messages)
+            messages.error(request, f"Reschedule failed: {err_text}")
+            return _redirect_to_slot(slot_id)
+        except ValueError as exc:
+            messages.error(request, f"Invalid rescheduling input: {exc}")
+            return _redirect_to_slot(slot_id)
+
+        new_ver = result.get("new_timetable", {}).get("version")
+        messages.success(
+            request,
+            f"Reschedule confirmed. Draft timetable v{new_ver} created without modifying the published schedule.",
+        )
+        return redirect(reverse("staff:rescheduling"))
 
 
 class TimetableChangeLogView(StaffRequiredMixin, View):
