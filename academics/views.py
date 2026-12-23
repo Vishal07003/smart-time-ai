@@ -1348,6 +1348,24 @@ class ExaminationViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot update an already published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot delete an already published examination."}
+            )
+        instance.delete()
+
 
 class ExamScheduleViewSet(viewsets.ModelViewSet):
     queryset = ExamSchedule.objects.select_related(
@@ -1367,6 +1385,39 @@ class ExamScheduleViewSet(viewsets.ModelViewSet):
         if exam_id:
             qs = qs.filter(examination_id=exam_id)
         return qs
+
+    def perform_create(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        examination = serializer.validated_data.get("examination")
+        if examination and examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot add schedules to a published examination."}
+            )
+        serializer.save()
+
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot update schedules belonging to a published examination."}
+            )
+        new_exam = serializer.validated_data.get("examination")
+        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot move a schedule to a published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot delete schedules belonging to a published examination."}
+            )
+        instance.delete()
 
 
 class TeacherAcademicAssignmentsView(APIView):
@@ -1440,13 +1491,6 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
             if not hasattr(user, "student_profile"):
                 return qs.none()
             qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role == User.Role.TEACHER:
-            teacher = getattr(user, "teacher_profile", None)
-            if not teacher:
-                return qs.none()
-            subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-            divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-            qs = qs.filter(exam_schedule__subject__in=subjects, student__division__in=divisions)
         elif user.role != User.Role.STAFF:
             return qs.none()
 
@@ -1515,13 +1559,11 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="audit-history")
     def audit_history(self, request):
-        if request.user.role == User.Role.STUDENT:
-            return Response({"detail": "Students cannot access audit history."}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.role != User.Role.STAFF:
+            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
         qs = MarksAuditLog.objects.select_related(
             "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
         ).all()
-        if request.user.role == User.Role.TEACHER:
-            qs = qs.filter(changed_by=request.user)
         return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
 
 
@@ -1757,6 +1799,24 @@ class ExaminationViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot update an already published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot delete an already published examination."}
+            )
+        instance.delete()
+
 
 class ExamScheduleViewSet(viewsets.ModelViewSet):
     queryset = ExamSchedule.objects.select_related(
@@ -1776,6 +1836,39 @@ class ExamScheduleViewSet(viewsets.ModelViewSet):
         if exam_id:
             qs = qs.filter(examination_id=exam_id)
         return qs
+
+    def perform_create(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        examination = serializer.validated_data.get("examination")
+        if examination and examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot add schedules to a published examination."}
+            )
+        serializer.save()
+
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot update schedules belonging to a published examination."}
+            )
+        new_exam = serializer.validated_data.get("examination")
+        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot move a schedule to a published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot delete schedules belonging to a published examination."}
+            )
+        instance.delete()
 
 
 class TeacherAcademicAssignmentsView(APIView):
@@ -1849,13 +1942,6 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
             if not hasattr(user, "student_profile"):
                 return qs.none()
             qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role == User.Role.TEACHER:
-            teacher = getattr(user, "teacher_profile", None)
-            if not teacher:
-                return qs.none()
-            subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-            divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-            qs = qs.filter(exam_schedule__subject__in=subjects, student__division__in=divisions)
         elif user.role != User.Role.STAFF:
             return qs.none()
 
@@ -1924,13 +2010,11 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="audit-history")
     def audit_history(self, request):
-        if request.user.role == User.Role.STUDENT:
-            return Response({"detail": "Students cannot access audit history."}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.role != User.Role.STAFF:
+            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
         qs = MarksAuditLog.objects.select_related(
             "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
         ).all()
-        if request.user.role == User.Role.TEACHER:
-            qs = qs.filter(changed_by=request.user)
         return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
 
 
@@ -2198,6 +2282,24 @@ class ExaminationViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot update an already published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot delete an already published examination."}
+            )
+        instance.delete()
+
 
 class ExamScheduleViewSet(viewsets.ModelViewSet):
     queryset = ExamSchedule.objects.select_related(
@@ -2217,6 +2319,39 @@ class ExamScheduleViewSet(viewsets.ModelViewSet):
         if exam_id:
             qs = qs.filter(examination_id=exam_id)
         return qs
+
+    def perform_create(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        examination = serializer.validated_data.get("examination")
+        if examination and examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot add schedules to a published examination."}
+            )
+        serializer.save()
+
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot update schedules belonging to a published examination."}
+            )
+        new_exam = serializer.validated_data.get("examination")
+        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot move a schedule to a published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot delete schedules belonging to a published examination."}
+            )
+        instance.delete()
 
 
 class TeacherAcademicAssignmentsView(APIView):
@@ -2290,13 +2425,6 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
             if not hasattr(user, "student_profile"):
                 return qs.none()
             qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role == User.Role.TEACHER:
-            teacher = getattr(user, "teacher_profile", None)
-            if not teacher:
-                return qs.none()
-            subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-            divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-            qs = qs.filter(exam_schedule__subject__in=subjects, student__division__in=divisions)
         elif user.role != User.Role.STAFF:
             return qs.none()
 
@@ -2365,13 +2493,11 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="audit-history")
     def audit_history(self, request):
-        if request.user.role == User.Role.STUDENT:
-            return Response({"detail": "Students cannot access audit history."}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.role != User.Role.STAFF:
+            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
         qs = MarksAuditLog.objects.select_related(
             "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
         ).all()
-        if request.user.role == User.Role.TEACHER:
-            qs = qs.filter(changed_by=request.user)
         return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
 
 
@@ -2585,6 +2711,24 @@ class ExaminationViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot update an already published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot delete an already published examination."}
+            )
+        instance.delete()
+
 
 class ExamScheduleViewSet(viewsets.ModelViewSet):
     queryset = ExamSchedule.objects.select_related(
@@ -2604,6 +2748,39 @@ class ExamScheduleViewSet(viewsets.ModelViewSet):
         if exam_id:
             qs = qs.filter(examination_id=exam_id)
         return qs
+
+    def perform_create(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        examination = serializer.validated_data.get("examination")
+        if examination and examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot add schedules to a published examination."}
+            )
+        serializer.save()
+
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot update schedules belonging to a published examination."}
+            )
+        new_exam = serializer.validated_data.get("examination")
+        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot move a schedule to a published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot delete schedules belonging to a published examination."}
+            )
+        instance.delete()
 
 
 class TeacherAcademicAssignmentsView(APIView):
@@ -2677,13 +2854,6 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
             if not hasattr(user, "student_profile"):
                 return qs.none()
             qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role == User.Role.TEACHER:
-            teacher = getattr(user, "teacher_profile", None)
-            if not teacher:
-                return qs.none()
-            subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-            divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-            qs = qs.filter(exam_schedule__subject__in=subjects, student__division__in=divisions)
         elif user.role != User.Role.STAFF:
             return qs.none()
 
@@ -2752,13 +2922,11 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="audit-history")
     def audit_history(self, request):
-        if request.user.role == User.Role.STUDENT:
-            return Response({"detail": "Students cannot access audit history."}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.role != User.Role.STAFF:
+            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
         qs = MarksAuditLog.objects.select_related(
             "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
         ).all()
-        if request.user.role == User.Role.TEACHER:
-            qs = qs.filter(changed_by=request.user)
         return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
 
 
@@ -2972,6 +3140,24 @@ class ExaminationViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot update an already published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"status": "Cannot delete an already published examination."}
+            )
+        instance.delete()
+
 
 class ExamScheduleViewSet(viewsets.ModelViewSet):
     queryset = ExamSchedule.objects.select_related(
@@ -2991,6 +3177,39 @@ class ExamScheduleViewSet(viewsets.ModelViewSet):
         if exam_id:
             qs = qs.filter(examination_id=exam_id)
         return qs
+
+    def perform_create(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        examination = serializer.validated_data.get("examination")
+        if examination and examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot add schedules to a published examination."}
+            )
+        serializer.save()
+
+    def perform_update(self, serializer):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot update schedules belonging to a published examination."}
+            )
+        new_exam = serializer.validated_data.get("examination")
+        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot move a schedule to a published examination."}
+            )
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
+        if instance.examination.status == Examination.Status.PUBLISHED:
+            raise DRFValidationError(
+                {"examination": "Cannot delete schedules belonging to a published examination."}
+            )
+        instance.delete()
 
 
 class TeacherAcademicAssignmentsView(APIView):
@@ -3064,13 +3283,6 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
             if not hasattr(user, "student_profile"):
                 return qs.none()
             qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role == User.Role.TEACHER:
-            teacher = getattr(user, "teacher_profile", None)
-            if not teacher:
-                return qs.none()
-            subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-            divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-            qs = qs.filter(exam_schedule__subject__in=subjects, student__division__in=divisions)
         elif user.role != User.Role.STAFF:
             return qs.none()
 
@@ -3139,13 +3351,11 @@ class StudentMarkViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="audit-history")
     def audit_history(self, request):
-        if request.user.role == User.Role.STUDENT:
-            return Response({"detail": "Students cannot access audit history."}, status=status.HTTP_403_FORBIDDEN)
+        if request.user.role != User.Role.STAFF:
+            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
         qs = MarksAuditLog.objects.select_related(
             "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
         ).all()
-        if request.user.role == User.Role.TEACHER:
-            qs = qs.filter(changed_by=request.user)
         return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
 
 

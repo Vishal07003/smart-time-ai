@@ -1578,7 +1578,7 @@ class ExamSchedule(models.Model):
 class StudentMark(models.Model):
     """
     Subject-wise marks for a student in an ExamSchedule.
-    Teachers enter/edit marks and publish independently; students only see PUBLISHED marks.
+    Staff enter, edit, and publish marks; teachers cannot manage marks; students only see PUBLISHED marks.
     """
 
     class Status(models.TextChoices):

@@ -3,7 +3,7 @@ Academic Examinations, Marks Entry, Independent Teacher Publication,
 Student Results, Audit History, and Marksheet PDF Service.
 """
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -102,22 +102,18 @@ class AcademicResultsService:
         except (StudentProfile.DoesNotExist, ValueError):
             raise ValidationError({"student": "Student does not exist."})
 
-        if user.role == User.Role.TEACHER:
-            if not hasattr(user, "teacher_profile"):
-                raise PermissionDenied("Teacher profile not found.")
-            if not cls.is_teacher_authorized(user.teacher_profile, schedule.subject, student.division):
-                raise PermissionDenied(
-                    "You are not authorized to enter marks for this subject and division."
-                )
-        elif user.role != User.Role.STAFF:
-            raise PermissionDenied("Only teachers or staff can enter or edit marks.")
+        if user.role != User.Role.STAFF:
+            raise PermissionDenied("Only staff can enter or edit marks.")
 
         if student.division.semester_id != schedule.examination.semester_id:
             raise ValidationError(
                 {"student": "Student does not belong to this examination's semester."}
             )
 
-        dec_marks = Decimal("0.00") if is_absent else Decimal(str(marks_obtained))
+        try:
+            dec_marks = Decimal("0.00") if is_absent else Decimal(str(marks_obtained))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValidationError({"marks_obtained": "Marks must be a valid decimal number."})
         if dec_marks < Decimal("0.00") or dec_marks > Decimal(str(schedule.max_marks)):
             raise ValidationError(
                 {"marks_obtained": f"Marks must be between 0 and {schedule.max_marks}."}
@@ -187,19 +183,8 @@ class AcademicResultsService:
         if division_id:
             marks_qs = marks_qs.filter(student__division_id=division_id)
 
-        if user.role == User.Role.TEACHER:
-            if not hasattr(user, "teacher_profile"):
-                raise PermissionDenied("Teacher profile not found.")
-            teacher = user.teacher_profile
-            if division_id:
-                div = Division.objects.filter(id=division_id).first()
-                if not div or not cls.is_teacher_authorized(teacher, schedule.subject, div):
-                    raise PermissionDenied("Not authorized to publish marks for this division.")
-            else:
-                auth_divs = cls.get_teacher_authorized_divisions(teacher, subject=schedule.subject)
-                marks_qs = marks_qs.filter(student__division__in=auth_divs)
-        elif user.role != User.Role.STAFF:
-            raise PermissionDenied("Only teachers or staff can publish marks.")
+        if user.role != User.Role.STAFF:
+            raise PermissionDenied("Only staff can publish marks.")
 
         now = timezone.now()
         to_publish = list(marks_qs)
