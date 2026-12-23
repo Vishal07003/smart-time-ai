@@ -632,9 +632,13 @@ class TimetableGenerationService:
                 days=all_days,
                 daily_start_time=min("09:00:00", min_start),
                 daily_end_time=max("17:00:00", max_end),
+                time_limit_seconds=15.0,
+                num_search_workers=1,
             )
         else:
             solver_config = config
+            solver_config.time_limit_seconds = min(float(getattr(solver_config, "time_limit_seconds", 15.0) or 15.0), 15.0)
+            solver_config.num_search_workers = 1
 
         service = cls(
             semester_id=source_tt.semester_id,
@@ -775,6 +779,22 @@ class TimetableGenerationService:
                 gs, ge = ivs[idx][1], ivs[idx + 1][0]
                 if ge > gs and not (gs == 780 and ge == 840):
                     cand_gaps += 1
+
+        assignments = solver_result.get("assignments", [])
+        if len(assignments) != len(sessions_to_schedule):
+            return {
+                "status": solver_result.get("status", TimetableSolver.STATUS_FEASIBLE),
+                "timetable_id": str(source_tt.id),
+                "version": source_tt.version,
+                "preserved_slots": len(existing_slots),
+                "total_slots": len(existing_slots),
+                "source_gaps": source_gaps,
+                "candidate_gaps": cand_gaps,
+                "retained_source": True,
+                "reason": f"Candidate is incomplete ({len(assignments)}/{len(sessions_to_schedule)} slots); retained source timetable.",
+                "errors": [],
+                "conflicts": [],
+            }
 
         if cand_gaps >= source_gaps:
             return {
