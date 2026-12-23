@@ -5354,30 +5354,74 @@ class AcademicMonitoringView(StaffRequiredMixin, View):
     Staff college-wide academic monitoring:
     - Teachers & assigned subjects
     - Divisions & student counts
-    - Published and unpublished marks
-    - Teacher-wise publication & marks audit history
+    - Published and unpublished marks with filters & pass/fail summary
+    - Paginated marks audit history
     """
 
     template_name = "staff/academics/monitoring.html"
 
     def get(self, request, *args, **kwargs):
+        from django.core.paginator import Paginator
+        import uuid as uuid_lib
+
         teacher_assignments = TeacherSubject.objects.select_related(
             "teacher__user", "subject", "subject__program"
         ).order_by("teacher__employee_code", "subject__code")
 
         examinations = Examination.objects.select_related("semester", "semester__program").order_by("-start_date")
+        programs = Program.objects.order_by("name")
+        semesters = Semester.objects.select_related("program").order_by("program__name", "number")
+        divisions = Division.objects.select_related("semester", "semester__program").order_by("semester__number", "name")
+        subjects = Subject.objects.select_related("program").order_by("code")
+
+        program_filter = (request.GET.get("program") or "").strip()
+        semester_filter = (request.GET.get("semester") or "").strip()
+        division_filter = (request.GET.get("division") or "").strip()
+        subject_filter = (request.GET.get("subject") or "").strip()
+        status_filter = (request.GET.get("status") or "").strip().upper()
+
         marks_qs = StudentMark.objects.select_related(
             "exam_schedule__examination",
+            "exam_schedule__examination__semester",
+            "exam_schedule__examination__semester__program",
             "exam_schedule__subject",
             "student__user",
             "student__division",
             "entered_by",
             "published_by",
-        ).order_by("-updated_at")[:50]
+        ).order_by("-updated_at")
 
-        audit_logs = MarksAuditLog.objects.select_related(
+        def _safe_uuid(val):
+            try:
+                return uuid_lib.UUID(val)
+            except (ValueError, TypeError):
+                return None
+
+        if program_filter:
+            uid = _safe_uuid(program_filter)
+            marks_qs = marks_qs.filter(exam_schedule__examination__semester__program_id=uid) if uid else marks_qs.none()
+        if semester_filter:
+            uid = _safe_uuid(semester_filter)
+            marks_qs = marks_qs.filter(exam_schedule__examination__semester_id=uid) if uid else marks_qs.none()
+        if division_filter:
+            uid = _safe_uuid(division_filter)
+            marks_qs = marks_qs.filter(student__division_id=uid) if uid else marks_qs.none()
+        if subject_filter:
+            uid = _safe_uuid(subject_filter)
+            marks_qs = marks_qs.filter(exam_schedule__subject_id=uid) if uid else marks_qs.none()
+        if status_filter in {StudentMark.Status.DRAFT, StudentMark.Status.PUBLISHED}:
+            marks_qs = marks_qs.filter(status=status_filter)
+
+        marks_list = list(marks_qs[:200])
+        pass_count = sum(1 for m in marks_list if m.is_pass)
+        fail_count = sum(1 for m in marks_list if not m.is_pass and not m.is_absent)
+        absent_count = sum(1 for m in marks_list if m.is_absent)
+
+        audit_qs = MarksAuditLog.objects.select_related(
             "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).order_by("-created_at")[:30]
+        ).order_by("-created_at")
+        audit_paginator = Paginator(audit_qs, 25)
+        audit_logs = audit_paginator.get_page(request.GET.get("audit_page"))
 
         return render(
             request,
@@ -5385,10 +5429,116 @@ class AcademicMonitoringView(StaffRequiredMixin, View):
             {
                 "teacher_assignments": teacher_assignments,
                 "examinations": examinations,
-                "marks": marks_qs,
+                "programs": programs,
+                "semesters": semesters,
+                "divisions": divisions,
+                "subjects": subjects,
+                "marks": marks_list[:50],
+                "pass_count": pass_count,
+                "fail_count": fail_count,
+                "absent_count": absent_count,
                 "audit_logs": audit_logs,
+                "program_filter": program_filter,
+                "semester_filter": semester_filter,
+                "division_filter": division_filter,
+                "subject_filter": subject_filter,
+                "status_filter": status_filter,
+                "status_choices": StudentMark.Status.choices,
             },
         )
+
+
+class StaffMarksManageView(StaffRequiredMixin, View):
+    """
+    Staff-only marks entry, editing, validation, and publishing workflow.
+    Teachers are never permitted to manage marks.
+    """
+
+    template_name = "staff/academics/marks_manage.html"
+
+    def get(self, request, *args, **kwargs):
+        import uuid as uuid_lib
+        from accounts.models import StudentProfile
+
+        schedules = ExamSchedule.objects.select_related(
+            "examination", "examination__semester", "examination__semester__program", "subject"
+        ).order_by("-examination__start_date", "exam_date", "subject__code")
+
+        schedule_id = (request.GET.get("schedule") or "").strip()
+        selected_schedule = None
+        student_rows = []
+
+        if schedule_id:
+            try:
+                uid = uuid_lib.UUID(schedule_id)
+                selected_schedule = schedules.filter(id=uid).first()
+            except ValueError:
+                messages.error(request, "Invalid exam schedule identifier.")
+
+        if selected_schedule:
+            students = (
+                StudentProfile.objects.filter(
+                    division__semester_id=selected_schedule.examination.semester_id,
+                    status=StudentProfile.Status.ACTIVE,
+                )
+                .select_related("user", "division")
+                .order_by("division__name", "roll_number", "user__username")
+            )
+            existing_marks = {
+                m.student_id: m
+                for m in StudentMark.objects.filter(exam_schedule=selected_schedule)
+            }
+            for st in students:
+                student_rows.append({"student": st, "mark": existing_marks.get(st.id)})
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "schedules": schedules,
+                "selected_schedule": selected_schedule,
+                "student_rows": student_rows,
+                "back_url": reverse("staff:academic_monitoring"),
+            },
+        )
+
+    def post(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied as DjangoPermissionDenied, ValidationError as DjangoValidationError
+        from academics.services.academic_results_service import AcademicResultsService
+
+        action = (request.POST.get("action") or "save").strip().lower()
+        schedule_id = (request.POST.get("exam_schedule") or "").strip()
+        redirect_url = f"{reverse('staff:marks_manage')}?schedule={schedule_id}" if schedule_id else reverse("staff:marks_manage")
+
+        try:
+            if action == "publish":
+                division_id = (request.POST.get("division") or "").strip() or None
+                count = AcademicResultsService.publish_marks(
+                    user=request.user,
+                    exam_schedule_id=schedule_id,
+                    division_id=division_id,
+                )
+                messages.success(request, f"Published {count} mark record(s).")
+            else:
+                AcademicResultsService.enter_or_update_mark(
+                    user=request.user,
+                    exam_schedule_id=schedule_id,
+                    student_id=(request.POST.get("student") or "").strip(),
+                    marks_obtained=request.POST.get("marks_obtained", "0"),
+                    is_absent=bool(request.POST.get("is_absent")),
+                    remarks=(request.POST.get("remarks") or "").strip(),
+                    reason=(request.POST.get("reason") or "").strip(),
+                )
+                messages.success(request, "Marks saved successfully.")
+        except DjangoPermissionDenied as exc:
+            messages.error(request, str(exc))
+        except DjangoValidationError as exc:
+            err = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            messages.error(request, f"Validation failed: {err}")
+        except Exception as exc:
+            messages.error(request, f"Could not save marks: {exc}")
+
+        return redirect(redirect_url)
 
 
 class TimetableSlotQuickCreateView(StaffRequiredMixin, View):
@@ -6222,3 +6372,260 @@ class SubstitutionManageView(StaffRequiredMixin, View):
         if leave_id:
             return redirect(f"{reverse('staff:substitutions')}?leave={leave_id}")
         return redirect("staff:substitutions")
+
+
+def _find_exam_schedule_conflicts(examination):
+    """Returns a list of human-readable conflict messages for an Examination's schedules, including cross-exam overlaps."""
+    schedules = list(
+        examination.schedules.select_related("subject", "classroom", "laboratory").order_by("exam_date", "start_time")
+    )
+    conflicts = []
+    seen_pairs = set()
+
+    for a in schedules:
+        if a.exam_date < examination.start_date or a.exam_date > examination.end_date:
+            conflicts.append(f"{a.subject.code} date ({a.exam_date}) is outside exam range.")
+        if a.start_time >= a.end_time:
+            conflicts.append(f"{a.subject.code} has invalid time range ({a.start_time}–{a.end_time}).")
+            continue
+
+        if a.classroom_id:
+            cr_overlaps = (
+                ExamSchedule.objects.select_related("examination", "subject", "classroom")
+                .filter(
+                    classroom_id=a.classroom_id,
+                    exam_date=a.exam_date,
+                    start_time__lt=a.end_time,
+                    end_time__gt=a.start_time,
+                )
+                .exclude(pk=a.pk)
+            )
+            for b in cr_overlaps:
+                pair = ("classroom", tuple(sorted((str(a.pk), str(b.pk)))))
+                if pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    exam_label = f" ({b.examination.name})" if b.examination_id != examination.id else ""
+                    conflicts.append(
+                        f"Classroom overlap on {a.exam_date}: {a.subject.code} and {b.subject.code}{exam_label} share {a.classroom}."
+                    )
+
+        if a.laboratory_id:
+            lab_overlaps = (
+                ExamSchedule.objects.select_related("examination", "subject", "laboratory")
+                .filter(
+                    laboratory_id=a.laboratory_id,
+                    exam_date=a.exam_date,
+                    start_time__lt=a.end_time,
+                    end_time__gt=a.start_time,
+                )
+                .exclude(pk=a.pk)
+            )
+            for b in lab_overlaps:
+                pair = ("laboratory", tuple(sorted((str(a.pk), str(b.pk)))))
+                if pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    exam_label = f" ({b.examination.name})" if b.examination_id != examination.id else ""
+                    conflicts.append(
+                        f"Laboratory overlap on {a.exam_date}: {a.subject.code} and {b.subject.code}{exam_label} share {a.laboratory}."
+                    )
+
+    return conflicts
+
+
+class ExamCreateView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/exam_form.html"
+
+    def get(self, request, *args, **kwargs):
+        from .forms import ExaminationForm
+
+        return render(
+            request,
+            self.template_name,
+            {"form": ExaminationForm(), "page_title": "Create Examination", "back_url": reverse("staff:exam_timetables")},
+        )
+
+    def post(self, request, *args, **kwargs):
+        from .forms import ExaminationForm
+
+        form = ExaminationForm(request.POST)
+        if form.is_valid():
+            exam = form.save(commit=False)
+            exam.status = Examination.Status.DRAFT
+            exam.created_by = request.user
+            exam.save()
+            messages.success(request, f"Examination '{exam.name}' created as DRAFT.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "page_title": "Create Examination", "back_url": reverse("staff:exam_timetables")},
+        )
+
+
+class ExamEditView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/exam_form.html"
+
+    def get(self, request, id, *args, **kwargs):
+        from .forms import ExaminationForm
+
+        exam = get_object_or_404(Examination, id=id)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before editing it.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": ExaminationForm(instance=exam), "exam": exam, "page_title": f"Edit {exam.name}", "back_url": reverse("staff:exam_detail", args=[exam.id])},
+        )
+
+    def post(self, request, id, *args, **kwargs):
+        from .forms import ExaminationForm
+
+        exam = get_object_or_404(Examination, id=id)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before editing it.")
+            return redirect("staff:exam_detail", id=exam.id)
+        form = ExaminationForm(request.POST, instance=exam)
+        if form.is_valid():
+            form.save()
+            messages.success(request, f"Examination '{exam.name}' updated.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "exam": exam, "page_title": f"Edit {exam.name}", "back_url": reverse("staff:exam_detail", args=[exam.id])},
+        )
+
+
+class ExamDetailView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/exam_detail.html"
+
+    def get(self, request, id, *args, **kwargs):
+        exam = get_object_or_404(
+            Examination.objects.select_related("semester", "semester__program"),
+            id=id,
+        )
+        schedules = exam.schedules.select_related("subject", "classroom", "laboratory").order_by("exam_date", "start_time")
+        conflicts = _find_exam_schedule_conflicts(exam)
+        return render(
+            request,
+            self.template_name,
+            {
+                "exam": exam,
+                "schedules": schedules,
+                "conflicts": conflicts,
+                "back_url": reverse("staff:exam_timetables"),
+            },
+        )
+
+
+class ExamToggleStatusView(StaffRequiredMixin, View):
+    def post(self, request, id, *args, **kwargs):
+        exam = get_object_or_404(Examination, id=id)
+        action = (request.POST.get("action") or "").strip().lower()
+
+        if action == "publish":
+            if not exam.schedules.exists():
+                messages.error(request, "Cannot publish an examination with no scheduled subjects.")
+                return redirect("staff:exam_detail", id=exam.id)
+            conflicts = _find_exam_schedule_conflicts(exam)
+            if conflicts:
+                messages.error(request, f"Cannot publish due to conflicts: {conflicts[0]}")
+                return redirect("staff:exam_detail", id=exam.id)
+            exam.status = Examination.Status.PUBLISHED
+            exam.save(update_fields=["status", "updated_at"])
+            messages.success(request, f"Examination '{exam.name}' published.")
+        elif action == "withdraw":
+            exam.status = Examination.Status.DRAFT
+            exam.save(update_fields=["status", "updated_at"])
+            messages.success(request, f"Examination '{exam.name}' withdrawn to DRAFT.")
+        else:
+            messages.error(request, "Invalid examination status action.")
+        return redirect("staff:exam_detail", id=exam.id)
+
+
+class ExamScheduleCreateView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/exam_schedule_form.html"
+
+    def get(self, request, exam_id, *args, **kwargs):
+        from .forms import ExamScheduleForm
+
+        exam = get_object_or_404(Examination.objects.select_related("semester", "semester__program"), id=exam_id)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before adding exam slots.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": ExamScheduleForm(examination=exam), "exam": exam, "page_title": "Add Exam Session", "back_url": reverse("staff:exam_detail", args=[exam.id])},
+        )
+
+    def post(self, request, exam_id, *args, **kwargs):
+        from .forms import ExamScheduleForm
+
+        exam = get_object_or_404(Examination.objects.select_related("semester", "semester__program"), id=exam_id)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before adding exam slots.")
+            return redirect("staff:exam_detail", id=exam.id)
+        form = ExamScheduleForm(request.POST, examination=exam)
+        if form.is_valid():
+            schedule = form.save(commit=False)
+            schedule.examination = exam
+            schedule.save()
+            messages.success(request, f"Scheduled {schedule.subject.code} on {schedule.exam_date}.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "exam": exam, "page_title": "Add Exam Session", "back_url": reverse("staff:exam_detail", args=[exam.id])},
+        )
+
+
+class ExamScheduleEditView(StaffRequiredMixin, View):
+    template_name = "staff/timetables/exam_schedule_form.html"
+
+    def get(self, request, exam_id, schedule_id, *args, **kwargs):
+        from .forms import ExamScheduleForm
+
+        exam = get_object_or_404(Examination.objects.select_related("semester", "semester__program"), id=exam_id)
+        schedule = get_object_or_404(ExamSchedule, id=schedule_id, examination=exam)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before editing exam slots.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": ExamScheduleForm(instance=schedule, examination=exam), "exam": exam, "schedule": schedule, "page_title": "Edit Exam Session", "back_url": reverse("staff:exam_detail", args=[exam.id])},
+        )
+
+    def post(self, request, exam_id, schedule_id, *args, **kwargs):
+        from .forms import ExamScheduleForm
+
+        exam = get_object_or_404(Examination.objects.select_related("semester", "semester__program"), id=exam_id)
+        schedule = get_object_or_404(ExamSchedule, id=schedule_id, examination=exam)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before editing exam slots.")
+            return redirect("staff:exam_detail", id=exam.id)
+        form = ExamScheduleForm(request.POST, instance=schedule, examination=exam)
+        if form.is_valid():
+            form.save()
+            messages.success(request, f"Updated exam session for {schedule.subject.code}.")
+            return redirect("staff:exam_detail", id=exam.id)
+        return render(
+            request,
+            self.template_name,
+            {"form": form, "exam": exam, "schedule": schedule, "page_title": "Edit Exam Session", "back_url": reverse("staff:exam_detail", args=[exam.id])},
+        )
+
+
+class ExamScheduleDeleteView(StaffRequiredMixin, View):
+    def post(self, request, exam_id, schedule_id, *args, **kwargs):
+        exam = get_object_or_404(Examination, id=exam_id)
+        schedule = get_object_or_404(ExamSchedule, id=schedule_id, examination=exam)
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Withdraw the examination to DRAFT before deleting exam slots.")
+            return redirect("staff:exam_detail", id=exam.id)
+        code = schedule.subject.code
+        schedule.delete()
+        messages.success(request, f"Deleted exam session for {code}.")
+        return redirect("staff:exam_detail", id=exam.id)
