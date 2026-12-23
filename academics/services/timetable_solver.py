@@ -1086,6 +1086,11 @@ class TimetableSolver:
                             if not (day_ok and time_ok):
                                 penalties.append(x_var * 20)
 
+        if opt.enabled and not getattr(opt, "lexicographic", False):
+            for s in sessions:
+                for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
+                    if block_slots[0].day == "SATURDAY":
+                        penalties.append(x_var * (1 + block_slots[-1].slot_index))
             model.Minimize(sum(penalties) + sum(soft_workload_penalties))
 
         # -------------------------------------------------------------
@@ -1094,10 +1099,11 @@ class TimetableSolver:
         import time as _time
         solver = cp_model.CpSolver()
         solver.parameters.random_seed = self.config.random_seed
-        if self.config.deterministic:
-            solver.parameters.num_search_workers = 1
+        solver.parameters.num_search_workers = (
+            1 if self.config.deterministic else self.config.num_search_workers
+        )
 
-        if getattr(opt, "lexicographic", False) and self.config.enable_optimization:
+        if getattr(opt, "lexicographic", False) and opt.enabled:
             total_budget = max(5.0, float(self.config.time_limit_seconds))
             t_start = _time.monotonic()
             stage_reports = []
@@ -1132,23 +1138,29 @@ class TimetableSolver:
                 if not st_terms:
                     continue
                 model.Minimize(sum(st_terms))
-                solver.parameters.max_time_in_seconds = rem
-                st_status = solver.Solve(model)
+                stage_solver = cp_model.CpSolver()
+                stage_solver.parameters.random_seed = self.config.random_seed
+                stage_solver.parameters.num_search_workers = (
+                    1 if self.config.deterministic else self.config.num_search_workers
+                )
+                stage_solver.parameters.max_time_in_seconds = rem
+                st_status = stage_solver.Solve(model)
                 if st_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                     if solver_status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
                         solver_status = st_status
                     all_optimal = False
                     break
+                solver = stage_solver
                 solver_status = st_status
                 if st_status != cp_model.OPTIMAL:
                     all_optimal = False
-                best_val = int(round(solver.ObjectiveValue()))
+                best_val = int(round(stage_solver.ObjectiveValue()))
                 stage_reports.append({
                     "stage": st_name,
                     "status": "OPTIMAL" if st_status == cp_model.OPTIMAL else "FEASIBLE",
                     "objective": best_val,
-                    "bound": solver.BestObjectiveBound(),
-                    "wall_time": round(solver.WallTime(), 3),
+                    "bound": stage_solver.BestObjectiveBound(),
+                    "wall_time": round(stage_solver.WallTime(), 3),
                 })
                 model.Add(sum(st_terms) <= best_val)
             if solver_status == cp_model.OPTIMAL and not all_optimal:
