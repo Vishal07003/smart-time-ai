@@ -10,9 +10,14 @@
             <h1 class="text-lg font-bold text-slate-900">Examination Timetables</h1>
             <p class="text-xs text-slate-500 mt-0.5">Manage examination schedules, statuses, and subject exam dates.</p>
         </div>
-        <a href="{% url 'staff:academic_monitoring' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
-            <span>Academic Monitor</span>
-        </a>
+        <div class="flex items-center gap-2">
+            <a href="{% url 'staff:exam_create' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+                <span>+ New Examination</span>
+            </a>
+            <a href="{% url 'staff:academic_monitoring' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition">
+                <span>Academic Monitor</span>
+            </a>
+        </div>
     </div>
 
     <form method="get" class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -46,7 +51,9 @@
             <tbody class="divide-y divide-slate-100">
                 {% for exam in examinations %}
                 <tr class="hover:bg-slate-50/70">
-                    <td class="px-4 py-3 font-semibold text-slate-900">{{ exam.name }}</td>
+                    <td class="px-4 py-3 font-semibold text-slate-900">
+                        <a href="{% url 'staff:exam_detail' id=exam.id %}" class="text-indigo-600 hover:underline">{{ exam.name }}</a>
+                    </td>
                     <td class="px-4 py-3 text-slate-600">{{ exam.semester }}</td>
                     <td class="px-4 py-3 text-slate-600">{{ exam.get_exam_type_display }}</td>
                     <td class="px-4 py-3">
