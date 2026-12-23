@@ -10,7 +10,7 @@
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4">
         <div>
-            <h2 class="text-base font-bold text-slate-900">Timetable Version History</h2>
+            <h2 class="text-base font-bold text-slate-900">Timetable Version History{% if version_count is not None %} ({{ version_count }}){% endif %}</h2>
             {% if page_obj.object_list %}
                 {% with first_tt=page_obj.object_list.0 %}
                 <p class="text-xs text-slate-500 mt-0.5">
