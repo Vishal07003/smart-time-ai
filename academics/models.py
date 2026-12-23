@@ -1705,7 +1705,7 @@ class ProgramScheduleConfig(models.Model):
     lunch_end = models.TimeField(null=True, blank=True)
     break_intervals = models.JSONField(default=list)
     default_practical_periods = models.PositiveSmallIntegerField(
-        default=2,
+        default=1,
         validators=[MinValueValidator(1)],
     )
 
