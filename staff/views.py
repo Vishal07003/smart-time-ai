@@ -6629,3 +6629,249 @@ class ExamScheduleDeleteView(StaffRequiredMixin, View):
         schedule.delete()
         messages.success(request, f"Deleted exam session for {code}.")
         return redirect("staff:exam_detail", id=exam.id)
+
+
+class StaffReportsView(StaffRequiredMixin, View):
+    """
+    Read-only Staff Reports & Analytics Hub reusing existing models and rules.
+    """
+
+    template_name = "staff/reports/index.html"
+
+    def get(self, request, *args, **kwargs):
+        from django.db.models import Count
+        from academics.models import Classroom, HardwareDevice, Laboratory, TeacherSubstitution
+
+        # 1. Timetable Overview
+        regular_draft_count = Timetable.objects.filter(status=Timetable.Status.GENERATED).count()
+        regular_published_count = Timetable.objects.filter(status=Timetable.Status.PUBLISHED).count()
+        exam_draft_count = Examination.objects.filter(status=Examination.Status.DRAFT).count()
+        exam_published_count = Examination.objects.filter(status=Examination.Status.PUBLISHED).count()
+
+        # 2. Academic Results (published vs draft clearly separated)
+        published_marks = list(
+            StudentMark.objects.filter(status=StudentMark.Status.PUBLISHED).select_related("exam_schedule")
+        )
+        draft_marks_count = StudentMark.objects.filter(status=StudentMark.Status.DRAFT).count()
+        results_pass_count = sum(1 for m in published_marks if m.is_pass)
+        results_fail_count = sum(1 for m in published_marks if not m.is_pass and not m.is_absent)
+        results_absent_count = sum(1 for m in published_marks if m.is_absent)
+
+        # 3. Teacher Workload (published non-cancelled slots, no double counting)
+        workload_rows = list(
+            TimetableSlot.objects.filter(timetable__status=Timetable.Status.PUBLISHED)
+            .exclude(status=TimetableSlot.Status.CANCELLED)
+            .values("teacher_id", "teacher__user__first_name", "teacher__user__last_name", "teacher__user__username")
+            .annotate(period_count=Count("id", distinct=True))
+            .order_by("-period_count", "teacher__user__username")[:25]
+        )
+        approved_leaves_count = TeacherLeave.objects.filter(status=TeacherLeave.Status.APPROVED).count()
+        pending_leaves_count = TeacherLeave.objects.filter(status=TeacherLeave.Status.PENDING).count()
+        confirmed_subs_count = TeacherSubstitution.objects.filter(
+            status=TeacherSubstitution.Status.CONFIRMED
+        ).count()
+
+        # 4. Classroom & Laboratory Device Status (distinct from room utilization)
+        total_classrooms = Classroom.objects.count()
+        total_labs = Laboratory.objects.count()
+        devices = list(HardwareDevice.objects.all())
+        device_total_count = len(devices)
+        device_online_count = sum(1 for d in devices if d.get_connectivity_status() == "ONLINE")
+        device_offline_count = device_total_count - device_online_count
+        device_occupied_count = sum(
+            1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.OCCUPIED
+        )
+        device_empty_count = sum(
+            1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.EMPTY
+        )
+        device_unknown_count = sum(
+            1 for d in devices if d.last_occupancy == HardwareDevice.OccupancyState.UNKNOWN
+        )
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "regular_draft_count": regular_draft_count,
+                "regular_published_count": regular_published_count,
+                "exam_draft_count": exam_draft_count,
+                "exam_published_count": exam_published_count,
+                "published_marks_count": len(published_marks),
+                "draft_marks_count": draft_marks_count,
+                "results_pass_count": results_pass_count,
+                "results_fail_count": results_fail_count,
+                "results_absent_count": results_absent_count,
+                "workload_rows": workload_rows,
+                "approved_leaves_count": approved_leaves_count,
+                "pending_leaves_count": pending_leaves_count,
+                "confirmed_subs_count": confirmed_subs_count,
+                "total_classrooms": total_classrooms,
+                "total_labs": total_labs,
+                "device_total_count": device_total_count,
+                "device_online_count": device_online_count,
+                "device_offline_count": device_offline_count,
+                "device_occupied_count": device_occupied_count,
+                "device_empty_count": device_empty_count,
+                "device_unknown_count": device_unknown_count,
+            },
+        )
+
+
+def _csv_safe(value):
+    """Neutralizes spreadsheet formula injection for untrusted text fields."""
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
+class StaffResultsReportCSVView(StaffRequiredMixin, View):
+    """Exports PUBLISHED academic results summary by program, semester, and subject."""
+
+    def get(self, request, *args, **kwargs):
+        import csv
+        from django.http import HttpResponse
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="results_summary.csv"'
+        writer = csv.writer(response)
+        writer.writerow(["Program", "Semester", "Subject Code", "Subject Name", "Published", "Passed", "Failed", "Absent"])
+
+        marks = (
+            StudentMark.objects.filter(status=StudentMark.Status.PUBLISHED)
+            .select_related(
+                "exam_schedule",
+                "exam_schedule__examination",
+                "exam_schedule__examination__semester",
+                "exam_schedule__examination__semester__program",
+                "exam_schedule__subject",
+            )
+        )
+        buckets = {}
+        for m in marks:
+            sem = m.exam_schedule.examination.semester
+            prog = sem.program
+            subj = m.exam_schedule.subject
+            key = (prog.name, sem.number, subj.code, subj.name)
+            row = buckets.setdefault(key, {"total": 0, "pass": 0, "fail": 0, "absent": 0})
+            row["total"] += 1
+            if m.is_absent:
+                row["absent"] += 1
+            elif m.is_pass:
+                row["pass"] += 1
+            else:
+                row["fail"] += 1
+
+        for (prog_name, sem_num, subj_code, subj_name), stats in sorted(buckets.items()):
+            writer.writerow([
+                _csv_safe(prog_name),
+                sem_num,
+                _csv_safe(subj_code),
+                _csv_safe(subj_name),
+                stats["total"],
+                stats["pass"],
+                stats["fail"],
+                stats["absent"],
+            ])
+        return response
+
+
+class StaffWorkloadReportCSVView(StaffRequiredMixin, View):
+    """Exports teacher workload (distinct published non-cancelled slots), leaves, and substitutions."""
+
+    def get(self, request, *args, **kwargs):
+        import csv
+        from django.db.models import Count, Q
+        from django.http import HttpResponse
+        from academics.models import TeacherSubstitution
+        from accounts.models import TeacherProfile
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="teacher_workload.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Employee Code",
+            "Teacher Name",
+            "Username",
+            "Published Weekly Periods",
+            "Approved Leaves",
+            "Pending Leaves",
+            "Confirmed Substitutions",
+        ])
+
+        period_map = dict(
+            TimetableSlot.objects.filter(timetable__status=Timetable.Status.PUBLISHED)
+            .exclude(status=TimetableSlot.Status.CANCELLED)
+            .values("teacher_id")
+            .annotate(cnt=Count("id", distinct=True))
+            .values_list("teacher_id", "cnt")
+        )
+        leave_rows = (
+            TeacherLeave.objects.values("teacher_id")
+            .annotate(
+                approved=Count("id", filter=Q(status=TeacherLeave.Status.APPROVED)),
+                pending=Count("id", filter=Q(status=TeacherLeave.Status.PENDING)),
+            )
+        )
+        leave_map = {r["teacher_id"]: (r["approved"], r["pending"]) for r in leave_rows}
+        sub_map = dict(
+            TeacherSubstitution.objects.filter(status=TeacherSubstitution.Status.CONFIRMED)
+            .values("substitute_teacher_id")
+            .annotate(cnt=Count("id", distinct=True))
+            .values_list("substitute_teacher_id", "cnt")
+        )
+
+        teachers = TeacherProfile.objects.select_related("user").order_by("employee_code", "user__username")
+        for t in teachers:
+            approved, pending = leave_map.get(t.id, (0, 0))
+            full_name = t.user.get_full_name() or t.user.username
+            writer.writerow([
+                _csv_safe(t.employee_code),
+                _csv_safe(full_name),
+                _csv_safe(t.user.username),
+                period_map.get(t.id, 0),
+                approved,
+                pending,
+                sub_map.get(t.id, 0),
+            ])
+        return response
+
+
+class StaffDeviceStatusReportCSVView(StaffRequiredMixin, View):
+    """Exports classroom/laboratory IoT device connectivity and last known occupancy status."""
+
+    def get(self, request, *args, **kwargs):
+        import csv
+        from django.http import HttpResponse
+        from academics.models import HardwareDevice
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = 'attachment; filename="device_status.csv"'
+        writer = csv.writer(response)
+        writer.writerow([
+            "Device ID",
+            "Resource Type",
+            "Resource Name",
+            "Connectivity Status",
+            "Last Known Occupancy",
+        ])
+
+        devices = HardwareDevice.objects.select_related("room", "laboratory").order_by("device_id")
+        for d in devices:
+            if d.room:
+                res_type = "Classroom"
+                res_name = str(d.room)
+            elif d.laboratory:
+                res_type = "Laboratory"
+                res_name = str(d.laboratory)
+            else:
+                res_type = "Unassigned"
+                res_name = ""
+            writer.writerow([
+                _csv_safe(d.device_id),
+                res_type,
+                _csv_safe(res_name),
+                d.get_connectivity_status(),
+                d.last_occupancy,
+            ])
+        return response

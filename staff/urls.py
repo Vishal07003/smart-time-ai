@@ -74,6 +74,10 @@ from .views import (
     ExamScheduleCreateView,
     ExamScheduleEditView,
     ExamScheduleDeleteView,
+    StaffReportsView,
+    StaffResultsReportCSVView,
+    StaffWorkloadReportCSVView,
+    StaffDeviceStatusReportCSVView,
     TimetablePublishView,
     TimetableSlotCreateView,
     TimetableSlotDeleteView,
@@ -198,6 +202,10 @@ urlpatterns = [
     path("notifications/<uuid:id>/open/", StaffNotificationOpenView.as_view(), name="notification_open"),
     path("hardware/", StaffHardwareMonitoringView.as_view(), name="hardware_monitoring"),
     path("hardware/<uuid:id>/", StaffHardwareDetailView.as_view(), name="hardware_detail"),
+    path("reports/", StaffReportsView.as_view(), name="reports"),
+    path("reports/results/export.csv", StaffResultsReportCSVView.as_view(), name="reports_results_csv"),
+    path("reports/workload/export.csv", StaffWorkloadReportCSVView.as_view(), name="reports_workload_csv"),
+    path("reports/devices/export.csv", StaffDeviceStatusReportCSVView.as_view(), name="reports_devices_csv"),
 ]
 
 
