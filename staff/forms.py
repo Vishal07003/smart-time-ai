@@ -8,6 +8,8 @@ from academics.models import (
     Classroom,
     Department,
     Division,
+    Examination,
+    ExamSchedule,
     Laboratory,
     Program,
     ProgramScheduleConfig,
@@ -2258,6 +2260,132 @@ class ProgramScheduleConfigForm(forms.Form):
         cfg.program = program
         cfg.save()
         return cfg
+
+
+class ExaminationForm(forms.ModelForm):
+    class Meta:
+        model = Examination
+        fields = ["name", "exam_type", "semester", "academic_year", "start_date", "end_date"]
+        widgets = {
+            "name": forms.TextInput(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white", "placeholder": "e.g. Mid-Term Examination 2026"}),
+            "exam_type": forms.Select(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "semester": forms.Select(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "academic_year": forms.TextInput(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white", "placeholder": "e.g. 2026-2027"}),
+            "start_date": forms.DateInput(attrs={"type": "date", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "end_date": forms.DateInput(attrs={"type": "date", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["semester"].queryset = Semester.objects.select_related("program").order_by("program__name", "number")
+
+    def clean(self):
+        cleaned = super().clean()
+        start_date = cleaned.get("start_date")
+        end_date = cleaned.get("end_date")
+        if start_date and end_date and start_date > end_date:
+            self.add_error("end_date", "End date must not be before start date.")
+        return cleaned
+
+
+class ExamScheduleForm(forms.ModelForm):
+    class Meta:
+        model = ExamSchedule
+        fields = [
+            "subject",
+            "exam_date",
+            "start_time",
+            "end_time",
+            "classroom",
+            "laboratory",
+            "max_marks",
+            "passing_marks",
+        ]
+        widgets = {
+            "subject": forms.Select(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "exam_date": forms.DateInput(attrs={"type": "date", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "start_time": TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "end_time": TwelveHourTimeInput(attrs={"type": "time", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "classroom": forms.Select(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "laboratory": forms.Select(attrs={"class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "max_marks": forms.NumberInput(attrs={"min": "1", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "passing_marks": forms.NumberInput(attrs={"min": "0", "class": "w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white"}),
+        }
+
+    def __init__(self, *args, examination=None, **kwargs):
+        self.examination = examination
+        super().__init__(*args, **kwargs)
+        if examination is None and self.instance and self.instance.pk:
+            self.examination = self.instance.examination
+        if self.examination:
+            self.fields["subject"].queryset = Subject.objects.filter(
+                program_id=self.examination.semester.program_id
+            ).order_by("code")
+        self.fields["classroom"].required = False
+        self.fields["laboratory"].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        exam = self.examination
+        subject = cleaned.get("subject")
+        exam_date = cleaned.get("exam_date")
+        start_time = cleaned.get("start_time")
+        end_time = cleaned.get("end_time")
+        classroom = cleaned.get("classroom")
+        laboratory = cleaned.get("laboratory")
+        max_marks = cleaned.get("max_marks")
+        passing_marks = cleaned.get("passing_marks")
+
+        if start_time and end_time and start_time >= end_time:
+            self.add_error("end_time", "End time must be strictly after start time.")
+
+        if max_marks is not None and passing_marks is not None and passing_marks > max_marks:
+            self.add_error("passing_marks", "Passing marks cannot exceed maximum marks.")
+
+        if not exam:
+            return cleaned
+
+        if exam_date and (exam_date < exam.start_date or exam_date > exam.end_date):
+            self.add_error(
+                "exam_date",
+                f"Exam date must fall between {exam.start_date} and {exam.end_date}.",
+            )
+
+        if subject:
+            if subject.program_id != exam.semester.program_id:
+                self.add_error("subject", "Selected subject does not belong to the examination's program.")
+            dup_qs = ExamSchedule.objects.filter(examination=exam, subject=subject)
+            if self.instance and self.instance.pk:
+                dup_qs = dup_qs.exclude(pk=self.instance.pk)
+            if dup_qs.exists():
+                self.add_error("subject", f"{subject.code} is already scheduled in this examination.")
+
+        if exam_date and start_time and end_time and start_time < end_time:
+            if classroom:
+                cr_qs = ExamSchedule.objects.filter(
+                    classroom=classroom,
+                    exam_date=exam_date,
+                    start_time__lt=end_time,
+                    end_time__gt=start_time,
+                )
+                if self.instance and self.instance.pk:
+                    cr_qs = cr_qs.exclude(pk=self.instance.pk)
+                if cr_qs.exists():
+                    self.add_error("classroom", "Selected classroom has an overlapping exam session.")
+
+            if laboratory:
+                lab_qs = ExamSchedule.objects.filter(
+                    laboratory=laboratory,
+                    exam_date=exam_date,
+                    start_time__lt=end_time,
+                    end_time__gt=start_time,
+                )
+                if self.instance and self.instance.pk:
+                    lab_qs = lab_qs.exclude(pk=self.instance.pk)
+                if lab_qs.exists():
+                    self.add_error("laboratory", "Selected laboratory has an overlapping exam session.")
+
+        return cleaned
 
 
 
