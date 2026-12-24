@@ -1,0 +1,621 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Marks Management | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Marks Management{% endblock %}
+
+{% block content %}
+<div class="space-y-5 w-full">
+    <!-- Page Header -->
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-2.5">
+                <h1 class="text-xl font-bold text-slate-900 tracking-tight">Marks Management</h1>
+            </div>
+            <p class="text-xs text-slate-500 mt-1">Enter, audit, and publish examination results across divisions using actual exam schedules.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2.5">
+            <a href="?{% if request.GET %}{{ request.GET.urlencode }}&{% endif %}export=csv"
+               class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"/></svg>
+                Export Ledger
+            </a>
+            {% if selected_schedule %}
+            <form method="post" class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="publish">
+                <input type="hidden" name="exam_schedule" value="{{ selected_schedule.id }}">
+                {% if division_filter %}<input type="hidden" name="division" value="{{ division_filter }}">{% endif %}
+                <button type="submit"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition">
+                    <svg class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    Publish Drafts
+                </button>
+            </form>
+            {% else %}
+            <button type="button" onclick="submitBulkPublish()"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-xs transition">
+                <svg class="w-3.5 h-3.5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                Publish Selected
+            </button>
+            {% endif %}
+            <button type="button" onclick="openMarksheetHelpDrawer()"
+                    class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                Create Marksheet
+            </button>
+        </div>
+    </div>
+
+    <!-- 4 KPI Cards (Real Database Aggregates) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500">Subjects Graded</span>
+                <svg class="w-4 h-4 text-indigo-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
+            </div>
+            <div class="mt-3 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-bold text-slate-900">{{ subjects_graded }} / {{ total_subjects }}</span>
+                <span class="text-[11px] font-medium text-slate-400">{{ pending_subjects }} pending entry</span>
+            </div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500">Students Evaluated</span>
+                <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 14l9-5-9-5-9 5 9 5z"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 14l6.16-3.422A12.083 12.083 0 0121 12.5c0 2.757-4.03 5-9 5s-9-2.243-9-5c0-.664.234-1.298.66-1.878L12 14z"/></svg>
+            </div>
+            <div class="mt-3 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-bold text-slate-900">{{ students_evaluated }}</span>
+                <span class="text-[11px] font-medium text-slate-400">{{ evaluated_pct }}% of {{ total_students }}</span>
+            </div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500">Pending Publication</span>
+                <svg class="w-4 h-4 text-amber-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            </div>
+            <div class="mt-3 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-bold text-slate-900">{{ draft_marks_count }}</span>
+                <span class="text-[11px] font-medium text-amber-600">Draft records</span>
+            </div>
+        </div>
+        <div class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs flex flex-col justify-between">
+            <div class="flex items-center justify-between">
+                <span class="text-xs font-medium text-slate-500">Published Results</span>
+                <svg class="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+            </div>
+            <div class="mt-3 flex items-baseline justify-between gap-2">
+                <span class="text-2xl font-bold text-slate-900">{{ published_marks_count }}</span>
+                <span class="text-[11px] font-medium text-emerald-600">Marksheets ready</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Search & Cascading Filters -->
+    <form method="get" class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs space-y-3">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-2.5">
+            <div class="xl:col-span-2 relative">
+                <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                <input type="text" name="q" value="{{ q }}" placeholder="Search by roll no, student name, or subject..."
+                       class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+            </div>
+            <select name="academic_year" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700" onchange="this.form.submit()">
+                <option value="">All Academic Years</option>
+                {% for yr in academic_years %}
+                <option value="{{ yr }}" {% if year_filter == yr %}selected{% endif %}>{{ yr }}</option>
+                {% endfor %}
+            </select>
+            <select name="program" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700" onchange="this.form.submit()">
+                <option value="">All Programs</option>
+                {% for p in programs %}
+                <option value="{{ p.id }}" {% if program_filter == p.id|stringformat:"s" %}selected{% endif %}>{{ p.code }} — {{ p.name }}</option>
+                {% endfor %}
+            </select>
+            <select name="semester" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700" onchange="this.form.submit()">
+                <option value="">All Semesters</option>
+                {% for s in semesters %}
+                <option value="{{ s.id }}" {% if semester_filter == s.id|stringformat:"s" %}selected{% endif %}>{{ s.program.code }} • Sem {{ s.number }}</option>
+                {% endfor %}
+            </select>
+            <select name="division" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700" onchange="this.form.submit()">
+                <option value="">All Divisions</option>
+                {% for d in divisions %}
+                <option value="{{ d.id }}" {% if division_filter == d.id|stringformat:"s" %}selected{% endif %}>{{ d.semester.program.code }} S{{ d.semester.number }} • Div {{ d.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            <div class="flex flex-wrap items-center gap-2.5">
+                <select name="examination" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700 min-w-[200px]" onchange="this.form.submit()">
+                    <option value="">All Examinations</option>
+                    {% for ex in examinations %}
+                    <option value="{{ ex.id }}" {% if exam_filter == ex.id|stringformat:"s" %}selected{% endif %}>{{ ex.name }} ({{ ex.academic_year }})</option>
+                    {% endfor %}
+                </select>
+                <select name="schedule" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700 min-w-[260px]" onchange="this.form.submit()">
+                    <option value="">All Subjects / Exam Sessions</option>
+                    {% for sc in schedules %}
+                    <option value="{{ sc.id }}" {% if selected_schedule and selected_schedule.id == sc.id %}selected{% endif %}>
+                        {{ sc.examination.name }} | {{ sc.subject.code }} — {{ sc.subject.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+                <select name="status" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700" onchange="this.form.submit()">
+                    <option value="">All Statuses</option>
+                    <option value="DRAFT" {% if status_filter == 'DRAFT' %}selected{% endif %}>Draft</option>
+                    <option value="PUBLISHED" {% if status_filter == 'PUBLISHED' %}selected{% endif %}>Published</option>
+                    {% if selected_schedule %}<option value="MISSING" {% if status_filter == 'MISSING' %}selected{% endif %}>Missing</option>{% endif %}
+                </select>
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Apply</button>
+            </div>
+            <a href="{% url 'staff:marks_manage' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800 transition">Clear Filters</a>
+        </div>
+    </form>
+
+    <!-- Hidden Bulk Publish Form -->
+    <form id="bulkPublishForm" method="post" class="hidden">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="bulk_publish">
+        <input type="hidden" name="exam_schedule" value="{{ selected_schedule.id|default:'' }}">
+        <div id="bulkPublishIds"></div>
+    </form>
+
+    <!-- Marks & Grade Ledger -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h2 class="text-sm font-bold text-slate-900">Marks &amp; Grade Ledger</h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">
+                    Showing {{ ledger_rows|length }} record(s)
+                    {% if selected_schedule %}
+                        • {{ selected_schedule.subject.code }} (Max: {{ selected_schedule.max_marks }}, Passing: {{ selected_schedule.passing_marks }})
+                    {% else %}
+                        • Select a subject/exam session to enter marks for all eligible students
+                    {% endif %}
+                </p>
+            </div>
+            <button type="button" onclick="submitBulkPublish()" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 transition">
+                Publish Selected Drafts
+            </button>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50/80 border-b border-slate-100 text-slate-500 uppercase text-[10px] font-semibold tracking-wider">
+                    <tr>
+                        <th class="px-4 py-3 w-10">
+                            <input type="checkbox" id="selectAllMarks" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                        </th>
+                        <th class="px-3 py-3">Roll No</th>
+                        <th class="px-3 py-3">Student</th>
+                        <th class="px-3 py-3">Subject</th>
+                        <th class="px-3 py-3">Marks</th>
+                        <th class="px-3 py-3">Max / Pass</th>
+                        <th class="px-3 py-3">Absent</th>
+                        <th class="px-3 py-3">Grade</th>
+                        <th class="px-3 py-3">Status</th>
+                        <th class="px-4 py-3 text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for row in ledger_rows %}
+                    <tr class="hover:bg-slate-50/60 transition">
+                        <td class="px-4 py-3">
+                            {% if row.mark and row.mark.status == 'DRAFT' %}
+                            <input type="checkbox" class="mark-select rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" value="{{ row.mark.id }}">
+                            {% else %}
+                            <input type="checkbox" disabled class="rounded border-slate-200 opacity-40">
+                            {% endif %}
+                        </td>
+                        <td class="px-3 py-3 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                            {{ row.student.roll_number|default:row.student.student_code }}
+                        </td>
+                        <td class="px-3 py-3">
+                            <div class="font-semibold text-slate-900">{{ row.student.user.get_full_name|default:row.student.user.username }}</div>
+                            <div class="text-[11px] text-slate-400">
+                                {{ row.schedule.examination.semester.program.code }} Sem {{ row.schedule.examination.semester.number }} • Div {{ row.student.division.name }}
+                            </div>
+                        </td>
+                        <td class="px-3 py-3">
+                            <div class="font-medium text-slate-800">{{ row.schedule.subject.code }} • {{ row.schedule.subject.name }}</div>
+                            <div class="text-[10px] text-slate-400">{{ row.schedule.examination.name }}</div>
+                        </td>
+                        <td class="px-3 py-3">
+                            <form id="save-form-{{ forloop.counter }}" method="post" class="inline-flex items-center gap-1.5">
+                                {% csrf_token %}
+                                <input type="hidden" name="action" value="save">
+                                <input type="hidden" name="exam_schedule" value="{{ row.schedule.id }}">
+                                <input type="hidden" name="student" value="{{ row.student.id }}">
+                                <input type="number" step="0.01" min="0" max="{{ row.schedule.max_marks }}" name="marks_obtained"
+                                       value="{% if row.mark %}{{ row.mark.marks_obtained }}{% else %}0{% endif %}"
+                                       class="w-20 px-2 py-1 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                        </td>
+                        <td class="px-3 py-3 text-[11px] text-slate-500 whitespace-nowrap">
+                            {{ row.schedule.max_marks }} / {{ row.schedule.passing_marks }}
+                        </td>
+                        <td class="px-3 py-3">
+                                <input type="checkbox" name="is_absent" {% if row.mark and row.mark.is_absent %}checked{% endif %}
+                                       class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+                            </form>
+                        </td>
+                        <td class="px-3 py-3">
+                            {% if row.mark %}
+                                <span class="font-bold text-slate-900">{{ row.mark.grade }}</span>
+                                <span class="ml-1 text-[10px] font-semibold {% if row.mark.is_pass %}text-emerald-600{% else %}text-rose-600{% endif %}">
+                                    {% if row.mark.is_absent %}AB{% elif row.mark.is_pass %}PASS{% else %}FAIL{% endif %}
+                                </span>
+                            {% else %}
+                                <span class="text-slate-400">—</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-3 py-3">
+                            {% if row.mark %}
+                                {% if row.mark.status == 'PUBLISHED' %}
+                                    <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">Published</span>
+                                {% else %}
+                                    <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-100">Draft</span>
+                                {% endif %}
+                            {% else %}
+                                <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500">Missing</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-3 text-right whitespace-nowrap">
+                            <div class="inline-flex items-center gap-1.5">
+                                <button type="submit" form="save-form-{{ forloop.counter }}"
+                                        class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition">
+                                    Save
+                                </button>
+                                {% if row.mark and row.mark.status == 'PUBLISHED' %}
+                                    <a href="?marksheet_student={{ row.student.id }}&marksheet_exam={{ row.schedule.examination.id }}" target="_blank"
+                                       class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition">
+                                        Marksheet
+                                    </a>
+                                {% endif %}
+                                {% if row.mark %}
+                                    <button type="button"
+                                            onclick="openAuditDrawer(this)"
+                                            data-student="{{ row.student.user.get_full_name|default:row.student.user.username }}"
+                                            data-subject="{{ row.schedule.subject.code }} — {{ row.schedule.subject.name }}"
+                                            data-logs="{{ row.audit_logs_json|escape }}"
+                                            class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition">
+                                        Audit
+                                    </button>
+                                    {% if row.mark.status == 'DRAFT' %}
+                                    <form method="post" class="inline">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="publish_single">
+                                        <input type="hidden" name="exam_schedule" value="{{ row.schedule.id }}">
+                                        <input type="hidden" name="mark_id" value="{{ row.mark.id }}">
+                                        <button type="submit"
+                                                class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition">
+                                            Publish
+                                        </button>
+                                    </form>
+                                    {% endif %}
+                                {% endif %}
+                            </div>
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="10" class="px-4 py-10 text-center text-slate-400">
+                            No marks records found matching the current filters. Select an examination and subject session above to enter marks.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Audit & Marksheet Data Script -->
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const selectAll = document.getElementById("selectAllMarks");
+    if (selectAll) {
+        selectAll.addEventListener("change", function () {
+            document.querySelectorAll(".mark-select").forEach(function (cb) {
+                cb.checked = selectAll.checked;
+            });
+        });
+    }
+});
+
+function submitBulkPublish() {
+    const selected = Array.from(document.querySelectorAll(".mark-select:checked")).map(cb => cb.value);
+    if (!selected.length) {
+        alert("Select at least one Draft mark record to publish.");
+        return;
+    }
+    const container = document.getElementById("bulkPublishIds");
+    container.innerHTML = "";
+    selected.forEach(function (id) {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = "mark_ids";
+        input.value = id;
+        container.appendChild(input);
+    });
+    document.getElementById("bulkPublishForm").submit();
+}
+
+function _escAudit(val) {
+    return String(val == null ? "" : val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function openAuditDrawer(btn) {
+    const student = btn.dataset.student || "Student";
+    const subject = btn.dataset.subject || "Subject";
+    const raw = (btn.dataset.logs || "").trim();
+
+    let logs = [];
+    let parseError = false;
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            logs = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+        } catch (err) {
+            parseError = true;
+        }
+    }
+
+    let html = `<div class="space-y-4">
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
+            <div class="text-xs font-bold text-slate-900">${_escAudit(student)}</div>
+            <div class="text-[11px] text-slate-500 mt-0.5">${_escAudit(subject)}</div>
+        </div>
+        <div class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Audit History</div>`;
+
+    if (parseError) {
+        html += `<div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 text-center">Audit data could not be displayed safely.</div>`;
+    } else if (!logs.length) {
+        html += `<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-400 text-center">No audit entries recorded yet.</div>`;
+    } else {
+        html += `<div class="space-y-3">`;
+        logs.forEach(function (entry) {
+            const action = String(entry.action || "UPDATED").toUpperCase();
+            let badgeCls = "bg-slate-100 text-slate-700 border-slate-200";
+            if (action === "PUBLISHED") badgeCls = "bg-emerald-50 text-emerald-700 border-emerald-200";
+            else if (action === "CREATED") badgeCls = "bg-indigo-50 text-indigo-700 border-indigo-200";
+            else if (action === "UPDATED") badgeCls = "bg-amber-50 text-amber-700 border-amber-200";
+
+            const rows = [];
+            if (entry.old_marks != null || entry.new_marks != null) {
+                rows.push(`<div class="flex justify-between gap-2"><span class="text-slate-500">Marks</span><span class="font-semibold text-slate-800">${_escAudit(entry.old_marks ?? "—")} &rarr; ${_escAudit(entry.new_marks ?? "—")}</span></div>`);
+            }
+            if (entry.old_status != null || entry.new_status != null) {
+                rows.push(`<div class="flex justify-between gap-2"><span class="text-slate-500">Status</span><span class="font-semibold text-slate-800">${_escAudit(entry.old_status ?? "—")} &rarr; ${_escAudit(entry.new_status ?? "—")}</span></div>`);
+            }
+            if (entry.changed_by) {
+                rows.push(`<div class="flex justify-between gap-2"><span class="text-slate-500">Changed By</span><span class="font-medium text-slate-800">${_escAudit(entry.changed_by)}</span></div>`);
+            }
+            if (entry.reason) {
+                rows.push(`<div class="pt-1.5 border-t border-slate-100 text-slate-600">${_escAudit(entry.reason)}</div>`);
+            }
+
+            html += `
+            <div class="rounded-xl border border-slate-200/80 bg-white p-3.5 space-y-2 shadow-xs">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold border ${badgeCls}">${_escAudit(action)}</span>
+                    <span class="text-[11px] text-slate-400">${_escAudit(entry.created_at || "")}</span>
+                </div>
+                <div class="space-y-1 text-xs">${rows.join("")}</div>
+            </div>`;
+        });
+        html += `</div>`;
+    }
+    html += `</div>`;
+
+    if (window.openGlobalDrawer) {
+        window.openGlobalDrawer({
+            title: "Marks Audit Log",
+            subtitle: `${student} • ${subject}`,
+            bodyHtml: html,
+            footerHtml: '<button type="button" onclick="window.closeGlobalDrawer()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Close</button>'
+        });
+    }
+}
+
+</script>
+<script id="drawerExamsData" type="application/json">{{ drawer_exams_json|safe }}</script>
+<script id="drawerStudentsData" type="application/json">{{ drawer_students_json|safe }}</script>
+<script>
+const DRAWER_EXAMS = JSON.parse(document.getElementById("drawerExamsData").textContent || "[]");
+const DRAWER_STUDENTS = JSON.parse(document.getElementById("drawerStudentsData").textContent || "[]");
+
+function openMarksheetHelpDrawer() {
+    if (!DRAWER_EXAMS.length) {
+        if (window.openGlobalDrawer) {
+            window.openGlobalDrawer({
+                title: "Create Student Marksheet",
+                subtitle: "No examinations configured yet",
+                bodyHtml: `<div class="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">No examinations exist in the database yet. Create an Examination and add subject Exam Schedules first in <strong>Scheduling → Exam Timetable</strong>.</div>`,
+                footerHtml: '<button type="button" onclick="window.closeGlobalDrawer()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Close</button>'
+            });
+        }
+        return;
+    }
+
+    const examOptions = DRAWER_EXAMS.map(ex => `<option value="${ex.id}">${ex.name} (${ex.academic_year})</option>`).join("");
+    const bodyHtml = `
+    <form id="createMarksheetForm" method="post" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create_marksheet">
+        <input type="hidden" id="msPublishNow" name="publish_now" value="0">
+
+        <div class="space-y-3">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Step 1 • Examination &amp; Student</div>
+            <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Examination</label>
+                <select id="msExamSelect" name="examination" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white" required>
+                    ${examOptions}
+                </select>
+            </div>
+            <div>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Student</label>
+                <select id="msStudentSelect" name="student" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white" required></select>
+            </div>
+        </div>
+
+        <div class="space-y-2.5">
+            <div class="flex items-center justify-between">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Step 2 • Subject-wise Marks Entry</div>
+                <span class="text-[10px] text-slate-400">From exam schedule max marks</span>
+            </div>
+            <div id="msSubjectsWrap" class="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white"></div>
+        </div>
+
+        <div id="msSummaryCard" class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+            <div class="flex items-center justify-between">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-indigo-700">Step 3 • Marksheet Summary</span>
+                <span id="msResultBadge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600">—</span>
+            </div>
+            <div class="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                    <div class="text-[10px] text-slate-500">Grand Total</div>
+                    <div id="msGrandTotal" class="font-bold text-slate-900 text-sm">0 / 0</div>
+                </div>
+                <div>
+                    <div class="text-[10px] text-slate-500">Percentage</div>
+                    <div id="msPercentage" class="font-bold text-slate-900 text-sm">0.0%</div>
+                </div>
+            </div>
+        </div>
+    </form>`;
+
+    const footerHtml = `
+        <button type="button" onclick="window.closeGlobalDrawer()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Cancel</button>
+        <button id="msSaveDraftBtn" type="button" onclick="submitCreateMarksheet(0)" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 transition disabled:opacity-40 disabled:cursor-not-allowed">Save Draft</button>
+        <button id="msCreateBtn" type="button" onclick="submitCreateMarksheet(1)" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed">Create Marksheet</button>
+    `;
+
+    if (window.openGlobalDrawer) {
+        window.openGlobalDrawer({
+            title: "Create Student Marksheet",
+            subtitle: "Select examination and student, enter subject-wise marks, and generate official PDF",
+            bodyHtml: bodyHtml,
+            footerHtml: footerHtml
+        });
+        const examSel = document.getElementById("msExamSelect");
+        if (examSel) {
+            examSel.addEventListener("change", renderMarksheetDrawerFields);
+            renderMarksheetDrawerFields();
+        }
+    }
+}
+
+function renderMarksheetDrawerFields() {
+    const examId = document.getElementById("msExamSelect").value;
+    const exam = DRAWER_EXAMS.find(e => e.id === examId);
+    const stuSel = document.getElementById("msStudentSelect");
+    const subWrap = document.getElementById("msSubjectsWrap");
+    if (!exam || !stuSel || !subWrap) return;
+
+    const eligible = DRAWER_STUDENTS.filter(s => s.semester_id === exam.semester_id);
+    if (!eligible.length) {
+        stuSel.innerHTML = `<option value="">No active students in this semester</option>`;
+    } else {
+        stuSel.innerHTML = eligible.map(s => `<option value="${s.id}">${s.label}</option>`).join("");
+    }
+
+    const summaryCard = document.getElementById("msSummaryCard");
+    const saveDraftBtn = document.getElementById("msSaveDraftBtn");
+    const createBtn = document.getElementById("msCreateBtn");
+    const hasSchedules = exam.schedules && exam.schedules.length > 0;
+    const hasStudents = eligible.length > 0;
+    const canSubmit = hasSchedules && hasStudents;
+
+    if (summaryCard) summaryCard.classList.toggle("hidden", !hasSchedules);
+    if (saveDraftBtn) saveDraftBtn.disabled = !canSubmit;
+    if (createBtn) createBtn.disabled = !canSubmit;
+
+    if (!hasSchedules) {
+        subWrap.innerHTML = `
+            <div class="p-4 text-center space-y-2 bg-amber-50/60">
+                <div class="text-xs font-semibold text-amber-800">No subject exam schedules configured for this examination.</div>
+                <div class="text-[11px] text-amber-700">Add subject sessions with dates, times, and marks before creating a marksheet.</div>
+                <a href="/staff/timetables/exams/${exam.id}/"
+                   class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition">
+                    Open Exam Timetable →
+                </a>
+            </div>`;
+    } else {
+        subWrap.innerHTML = exam.schedules.map(sc => `
+            <div class="p-2.5 flex items-center justify-between gap-2 text-xs">
+                <input type="hidden" name="schedule_ids" value="${sc.id}">
+                <div class="min-w-0">
+                    <div class="font-semibold text-slate-800 truncate">${sc.subject_code}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${sc.subject_name} (Max ${sc.max_marks}, Pass ${sc.passing_marks})</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <input type="number" step="0.01" min="0" max="${sc.max_marks}"
+                           name="marks_${sc.id}" data-max="${sc.max_marks}" data-pass="${sc.passing_marks}"
+                           oninput="recalcMarksheetSummary()"
+                           placeholder="0"
+                           class="ms-score-input w-20 px-2 py-1 border border-slate-200 rounded-lg text-xs text-right">
+                    <label class="inline-flex items-center gap-1 text-[10px] text-slate-500">
+                        <input type="checkbox" name="absent_${sc.id}" class="ms-abs-input rounded border-slate-300 text-indigo-600" onchange="recalcMarksheetSummary()"> AB
+                    </label>
+                </div>
+            </div>
+        `).join("");
+    }
+    recalcMarksheetSummary();
+}
+
+function recalcMarksheetSummary() {
+    let total = 0;
+    let maxTotal = 0;
+    let anyEntered = false;
+    let allPassed = true;
+    document.querySelectorAll(".ms-score-input").forEach(inp => {
+        const row = inp.closest("div.flex.items-center.justify-between");
+        const abs = row && row.querySelector(".ms-abs-input") && row.querySelector(".ms-abs-input").checked;
+        const maxM = parseFloat(inp.dataset.max || "0");
+        const passM = parseFloat(inp.dataset.pass || "0");
+        maxTotal += maxM;
+        if (abs) {
+            anyEntered = true;
+            allPassed = false;
+        } else if (inp.value !== "") {
+            anyEntered = true;
+            const val = parseFloat(inp.value || "0");
+            total += val;
+            if (val < passM) allPassed = false;
+        } else {
+            allPassed = false;
+        }
+    });
+    const pct = maxTotal > 0 ? ((total / maxTotal) * 100).toFixed(1) : "0.0";
+    const totalEl = document.getElementById("msGrandTotal");
+    const pctEl = document.getElementById("msPercentage");
+    const badgeEl = document.getElementById("msResultBadge");
+    if (totalEl) totalEl.textContent = `${total.toFixed(1)} / ${maxTotal}`;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (badgeEl) {
+        if (!anyEntered) {
+            badgeEl.textContent = "—";
+            badgeEl.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600";
+        } else if (allPassed) {
+            badgeEl.textContent = "PASS";
+            badgeEl.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700";
+        } else {
+            badgeEl.textContent = "FAIL";
+            badgeEl.className = "px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700";
+        }
+    }
+}
+
+function submitCreateMarksheet(publishNow) {
+    const form = document.getElementById("createMarksheetForm");
+    if (!form) return;
+    document.getElementById("msPublishNow").value = String(publishNow);
+    form.submit();
+}
+</script>
+{% endblock %}
