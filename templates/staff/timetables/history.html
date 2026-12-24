@@ -101,7 +101,7 @@
                                     </div>
                                 </td>
                                 <td class="px-4 py-4 text-slate-700 font-medium">
-                                    {{ log.changed_by.get_full_name|default:log.changed_by.username|default:"System" }}
+                                    {% if log.changed_by %}{{ log.changed_by.get_full_name|default:log.changed_by.username }}{% else %}System{% endif %}
                                 </td>
                                 <td class="px-4 py-4 text-slate-600 max-w-xs truncate" title="{{ log.reason }}">
                                     {{ log.reason|default:"—" }}
