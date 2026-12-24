@@ -88,16 +88,7 @@
             </div>
 
             <!-- Filter Dropdowns -->
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 lg:w-auto">
-                <!-- Department Filter -->
-                <select name="department" class="px-3 py-2 text-xs text-slate-700 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
-                    <option value="">All Departments</option>
-                    {% for dept in departments %}
-                        <option value="{{ dept.id }}" {% if current_department == dept.id|stringformat:"s" %}selected{% endif %}>
-                            {{ dept.name }} ({{ dept.code }})
-                        </option>
-                    {% endfor %}
-                </select>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:w-auto">
 
                 <!-- Status Filter -->
                 <select name="status" class="px-3 py-2 text-xs text-slate-700 bg-slate-50/70 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
@@ -121,7 +112,7 @@
                 <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition">
                     Filter
                 </button>
-                {% if q or current_department or current_status or current_designation %}
+                {% if q or current_status or current_designation %}
                     <a href="{% url 'staff:teachers' %}" class="px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 transition" title="Clear all filters">
                         Reset
                     </a>
@@ -201,9 +192,21 @@
                                     </td>
                                     <td class="py-3 px-4 sm:px-6 whitespace-nowrap text-right">
                                         <div class="inline-flex items-center gap-1.5">
-                                            <a href="{% url 'staff:teacher_detail' id=t.id %}" class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition" title="View details">
+                                            <button type="button"
+                                                class="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition cursor-pointer"
+                                                title="Quick view"
+                                                data-teacher-drawer
+                                                data-name="{{ t.user.get_full_name|default:t.user.username }}"
+                                                data-code="{{ t.employee_code|default:'—' }}"
+                                                data-email="{{ t.user.email|default:'—' }}"
+                                                data-phone="{{ t.user.phone|default:'—' }}"
+                                                data-dept="{{ grp.name }}"
+                                                data-designation="{{ t.designation|default:'—' }}"
+                                                data-status="{{ t.status }}"
+                                                data-detail-url="{% url 'staff:teacher_detail' id=t.id %}"
+                                                data-edit-url="{% url 'staff:teacher_edit' id=t.id %}">
                                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-                                            </a>
+                                            </button>
                                             <a href="{% url 'staff:teacher_edit' id=t.id %}" class="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 transition" title="Edit faculty">
                                                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                                             </a>
@@ -419,7 +422,7 @@
         {% else %}
             <!-- Empty State -->
             <div class="p-12 text-center">
-                {% if q or current_department or current_status or current_designation %}
+                {% if q or current_status or current_designation %}
                     <!-- Filtered empty state -->
                     <div class="h-12 w-12 rounded-2xl bg-amber-50 border border-amber-100 text-amber-600 mx-auto flex items-center justify-center mb-3">
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -463,4 +466,30 @@
     </div>
     {% endif %}
 </div>
+<script>
+(function() {
+    function esc(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    document.querySelectorAll('[data-teacher-drawer]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            if (!window.openGlobalDrawer) return;
+            var d = btn.dataset;
+            window.openGlobalDrawer({
+                title: d.name,
+                subtitle: d.dept + ' • ' + d.code,
+                bodyHtml: '<div class="space-y-2">'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Employee Code</span><span class="font-semibold text-slate-900">' + esc(d.code) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Email</span><span class="text-slate-700">' + esc(d.email) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Phone</span><span class="text-slate-700">' + esc(d.phone) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Designation</span><span class="text-slate-700">' + esc(d.designation) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2"><span>Status</span><span class="font-semibold">' + esc(d.status) + '</span></div>'
+                    + '</div>',
+                footerHtml: '<a href="' + esc(d.detailUrl) + '" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Full Profile</a>'
+                    + '<a href="' + esc(d.editUrl) + '" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Edit Teacher</a>'
+            });
+        });
+    });
+})();
+</script>
 {% endblock %}
