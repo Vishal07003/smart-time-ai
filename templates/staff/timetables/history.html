@@ -1,119 +1,155 @@
 {% extends "staff/base.html" %}
 
-{% block title %}Timetable Change Logs | Staff Workspace | SMART-TIME AI{% endblock %}
-{% block header_title %}Timetable Audit History{% endblock %}
+{% block title %}Timetable History &amp; Audit Log | SMART-TIME AI{% endblock %}
+{% block header_title %}Timetable History{% endblock %}
 
 {% block content %}
-<div class="space-y-6 w-full w-full">
-    <!-- Header Card -->
-    <div class="rounded-2xl bg-white border border-slate-200/70 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+<div class="space-y-5 w-full">
+    <!-- Page Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-            <div class="flex items-center gap-2 text-xs font-semibold text-indigo-600 mb-1">
-                <span>Audit &amp; Compliance Trail</span>
-                <span>&bull;</span>
-                <span class="text-slate-400">Immutable Change Records</span>
-            </div>
-            <h2 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight leading-snug">
-                Timetable Change History
-            </h2>
-            <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Tracks creations, AI generation runs, publications, slot updates, cancellations, and substitutions
-            </p>
+            <h1 class="text-xl font-bold text-slate-900 tracking-tight">Timetable History &amp; Audit Log</h1>
+            <p class="text-xs text-slate-500 mt-1">Track published timetable versions, AI generation runs, manual updates, and change snapshots.</p>
         </div>
-        <div class="flex items-center gap-3">
-            <a href="{% url 'staff:timetables' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
-                <span>View Timetables</span>
+        <div class="flex items-center gap-2.5">
+            <a href="{% url 'staff:timetables' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition">
+                View Timetables
             </a>
         </div>
     </div>
 
-    <!-- Filter Card -->
-    <div class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs">
-        <form method="get" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-            <!-- Timetable Filter -->
+    <!-- Top Version Cards (Real Timetable Versions Only) -->
+    {% if version_cards %}
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        {% for tt in version_cards %}
+        <div class="rounded-2xl bg-white p-4 shadow-xs border {% if tt.status == 'PUBLISHED' %}border-indigo-400 ring-1 ring-indigo-100{% else %}border-slate-200/80{% endif %} flex flex-col justify-between gap-3">
             <div>
-                <select name="timetable" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-slate-700">
-                    <option value="">All Timetables</option>
-                    {% for tt in timetables %}
-                        <option value="{{ tt.id }}" {% if current_timetable == tt.id|stringformat:"s" %}selected{% endif %}>
-                            {{ tt.semester.program.code }} Sem {{ tt.semester.number }} ({{ tt.academic_year }}) v{{ tt.version }}
-                        </option>
-                    {% endfor %}
-                </select>
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-800">v{{ tt.version }}</span>
+                        {% if tt.status == 'PUBLISHED' %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">Active</span>
+                        {% elif tt.status == 'DRAFT' %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-100">Draft</span>
+                        {% else %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600">{{ tt.get_status_display }}</span>
+                        {% endif %}
+                    </div>
+                    <span class="text-[11px] font-medium text-slate-400">{{ tt.academic_year }}</span>
+                </div>
+                <h3 class="text-sm font-bold text-slate-900 mt-2.5">
+                    {{ tt.semester.program.code }} Sem {{ tt.semester.number }}
+                </h3>
+                <p class="text-[11px] text-slate-500 mt-1">
+                    {% if tt.published_at %}Published {{ tt.published_at|date:"M d, Y" }}{% else %}Created {{ tt.created_at|date:"M d, Y" }}{% endif %}
+                    {% if tt.created_by %} by {{ tt.created_by.get_full_name|default:tt.created_by.username }}{% endif %}
+                </p>
             </div>
-
-            <!-- Action Filter -->
-            <div>
-                <select name="action" class="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 text-slate-700">
-                    <option value="">All Actions</option>
-                    {% for val, label in actions %}
-                        <option value="{{ val }}" {% if current_action == val %}selected{% endif %}>{{ label }}</option>
-                    {% endfor %}
-                </select>
+            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                <span class="text-slate-500 font-medium">{{ tt.slot_count }} slot{{ tt.slot_count|pluralize }}</span>
+                <div class="flex items-center gap-3">
+                    <a href="{% url 'staff:timetable_history' %}?timetable={{ tt.id }}" class="font-semibold text-indigo-600 hover:text-indigo-800 transition">View Diff</a>
+                    <a href="{% url 'staff:timetable_detail' id=tt.id %}" class="font-semibold text-slate-600 hover:text-slate-900 transition">Open</a>
+                </div>
             </div>
-
-            <!-- Buttons -->
-            <div class="flex items-center gap-2">
-                <button type="submit" class="flex-1 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
-                    Filter
-                </button>
-                {% if current_timetable or current_action %}
-                    <a href="{% url 'staff:timetable_history' %}" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold transition">
-                        Reset
-                    </a>
-                {% endif %}
-            </div>
-        </form>
+        </div>
+        {% endfor %}
     </div>
+    {% endif %}
 
-    <!-- Change Log Timeline / Table -->
+    <!-- Search & Filter Bar -->
+    <form method="get" class="rounded-2xl bg-white border border-slate-200/70 p-4 shadow-xs flex flex-wrap items-center gap-3">
+        <div class="flex-1 min-w-[220px] relative">
+            <svg class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" name="q" value="{{ current_q }}" placeholder="Search version, actor, or change..."
+                   class="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+        </div>
+        <select name="timetable" onchange="this.form.submit()" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700 min-w-[180px]">
+            <option value="">All Timetables</option>
+            {% for tt in timetables %}
+                <option value="{{ tt.id }}" {% if current_timetable == tt.id|stringformat:"s" %}selected{% endif %}>
+                    {{ tt.semester.program.code }} Sem {{ tt.semester.number }} v{{ tt.version }}
+                </option>
+            {% endfor %}
+        </select>
+        <select name="action" onchange="this.form.submit()" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white text-slate-700">
+            <option value="">All Event Types</option>
+            {% for val, label in actions %}
+                <option value="{{ val }}" {% if current_action == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Filter</button>
+        {% if current_timetable or current_action or current_q %}
+            <a href="{% url 'staff:timetable_history' %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800 transition">Clear Filters</a>
+        {% endif %}
+        <span class="ml-auto text-[11px] text-slate-400">Showing {{ page_obj.object_list|length }} of {{ total_logs_count }} events</span>
+    </form>
+
+    <!-- Detailed Audit Trail -->
     <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-900">Detailed Audit Trail</h2>
+            <span class="text-[11px] text-slate-400">{{ total_logs_count }} total logged action{{ total_logs_count|pluralize }}</span>
+        </div>
+
         {% if page_obj.object_list %}
             <div class="overflow-x-auto">
                 <table class="w-full text-left text-xs text-slate-600 border-collapse">
                     <thead>
-                        <tr class="border-b border-slate-100 bg-slate-50/75 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                        <tr class="border-b border-slate-100 bg-slate-50/75 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                             <th class="px-5 py-3">Timestamp</th>
-                            <th class="px-4 py-3">Action</th>
-                            <th class="px-4 py-3">Timetable Context</th>
-                            <th class="px-4 py-3">User</th>
-                            <th class="px-4 py-3">Description / Reason</th>
-                            <th class="px-5 py-3 text-right">Details</th>
+                            <th class="px-4 py-3">Version</th>
+                            <th class="px-4 py-3">Event Type</th>
+                            <th class="px-4 py-3">Change Summary</th>
+                            <th class="px-4 py-3">Modified By</th>
+                            <th class="px-4 py-3">Scope</th>
+                            <th class="px-5 py-3 text-right">Action</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         {% for log in page_obj.object_list %}
                             <tr class="hover:bg-slate-50/60 transition">
-                                <td class="px-5 py-4 text-slate-500 text-[11px] whitespace-nowrap">
-                                    {{ log.created_at|date:"M d, Y H:i:s" }}
+                                <td class="px-5 py-3.5 text-slate-500 text-[11px] whitespace-nowrap">
+                                    {{ log.created_at|date:"M d, H:i" }}
                                 </td>
-                                <td class="px-4 py-4 whitespace-nowrap">
-                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                        {{ log.get_action_display }}
-                                    </span>
+                                <td class="px-4 py-3.5 whitespace-nowrap">
+                                    <span class="px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700">v{{ log.timetable.version }}</span>
                                 </td>
-                                <td class="px-4 py-4">
-                                    <a href="{% url 'staff:timetable_detail' id=log.timetable.id %}" class="font-bold text-slate-800 hover:text-indigo-600">
-                                        {{ log.timetable.semester.program.code }} Sem {{ log.timetable.semester.number }} v{{ log.timetable.version }}
-                                    </a>
-                                    <div class="text-[10px] text-slate-400 mt-0.5">
-                                        {{ log.timetable.academic_year }}
-                                    </div>
+                                <td class="px-4 py-3.5 whitespace-nowrap">
+                                    {% if log.action == 'PUBLISHED' %}
+                                        <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-100">{{ log.get_action_display }}</span>
+                                    {% elif 'GENERATED' in log.action or 'AI' in log.action %}
+                                        <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100">{{ log.get_action_display }}</span>
+                                    {% elif 'CONFLICT' in log.action or 'DELETE' in log.action or 'WITHDRAW' in log.action %}
+                                        <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-100">{{ log.get_action_display }}</span>
+                                    {% else %}
+                                        <span class="inline-flex px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700">{{ log.get_action_display }}</span>
+                                    {% endif %}
                                 </td>
-                                <td class="px-4 py-4 text-slate-700 font-medium">
+                                <td class="px-4 py-3.5 text-slate-700 max-w-sm">
+                                    {{ log.reason|default:"No summary provided" }}
+                                </td>
+                                <td class="px-4 py-3.5 text-slate-700 font-medium whitespace-nowrap">
                                     {% if log.changed_by %}{{ log.changed_by.get_full_name|default:log.changed_by.username }}{% else %}System{% endif %}
                                 </td>
-                                <td class="px-4 py-4 text-slate-600 max-w-xs truncate" title="{{ log.reason }}">
-                                    {{ log.reason|default:"—" }}
+                                <td class="px-4 py-3.5 whitespace-nowrap">
+                                    <a href="{% url 'staff:timetable_detail' id=log.timetable.id %}" class="text-[11px] font-medium text-slate-600 hover:text-indigo-600">
+                                        {{ log.timetable.semester.program.code }} Sem {{ log.timetable.semester.number }}
+                                    </a>
                                 </td>
-                                <td class="px-5 py-4 text-right">
-                                    {% if log.new_data or log.old_data %}
-                                        <button type="button" onclick="alert(JSON.stringify({{ log.new_data|default:log.old_data|escapejs }}, null, 2))" class="text-xs text-indigo-600 hover:text-indigo-800 font-semibold underline">
-                                            Snapshot
-                                        </button>
-                                    {% else %}
-                                        <span class="text-slate-300">—</span>
-                                    {% endif %}
+                                <td class="px-5 py-3.5 text-right whitespace-nowrap">
+                                    <button type="button"
+                                            onclick="openHistoryDiffDrawer(this)"
+                                            data-version="v{{ log.timetable.version }}"
+                                            data-event="{{ log.get_action_display }}"
+                                            data-actor="{% if log.changed_by %}{{ log.changed_by.get_full_name|default:log.changed_by.username }}{% else %}System{% endif %}"
+                                            data-time="{{ log.created_at|date:'M d, Y H:i:s' }}"
+                                            data-reason="{{ log.reason|default:''|escapejs }}"
+                                            data-old="{{ log.old_data_json|escapejs }}"
+                                            data-new="{{ log.new_data_json|escapejs }}"
+                                            class="text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition">
+                                        View Diff
+                                    </button>
                                 </td>
                             </tr>
                         {% endfor %}
@@ -129,34 +165,74 @@
                     </div>
                     <div class="flex items-center gap-1.5">
                         {% if page_obj.has_previous %}
-                            <a href="?page={{ page_obj.previous_page_number }}{% if current_timetable %}&timetable={{ current_timetable }}{% endif %}{% if current_action %}&action={{ current_action }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-medium transition">
-                                Previous
-                            </a>
+                            <a href="?page={{ page_obj.previous_page_number }}{% if current_timetable %}&timetable={{ current_timetable }}{% endif %}{% if current_action %}&action={{ current_action }}{% endif %}{% if current_q %}&q={{ current_q }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-medium transition">Previous</a>
                         {% endif %}
-                        <span class="px-3 py-1.5 text-xs font-semibold text-slate-700">
-                            Page {{ page_obj.number }} of {{ paginator.num_pages }}
-                        </span>
+                        <span class="px-3 py-1.5 text-xs font-semibold text-slate-700">Page {{ page_obj.number }} of {{ paginator.num_pages }}</span>
                         {% if page_obj.has_next %}
-                            <a href="?page={{ page_obj.next_page_number }}{% if current_timetable %}&timetable={{ current_timetable }}{% endif %}{% if current_action %}&action={{ current_action }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-medium transition">
-                                Next
-                            </a>
+                            <a href="?page={{ page_obj.next_page_number }}{% if current_timetable %}&timetable={{ current_timetable }}{% endif %}{% if current_action %}&action={{ current_action }}{% endif %}{% if current_q %}&q={{ current_q }}{% endif %}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 font-medium transition">Next</a>
                         {% endif %}
                     </div>
                 </div>
             {% endif %}
         {% else %}
             <div class="py-16 text-center">
-                <div class="h-12 w-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-3">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
-                    </svg>
-                </div>
                 <h3 class="text-sm font-bold text-slate-900">No activity logs recorded</h3>
-                <p class="text-xs text-slate-500 max-w-sm mx-auto">
-                    All timetable modifications, publications, and solver executions will be tracked here.
-                </p>
+                <p class="text-xs text-slate-500 max-w-sm mx-auto mt-1">All timetable modifications, publications, and solver executions will be tracked here.</p>
             </div>
         {% endif %}
     </div>
 </div>
+
+<script>
+function openHistoryDiffDrawer(btn) {
+    const version = btn.dataset.version || '';
+    const eventName = btn.dataset.event || 'Change';
+    const actor = btn.dataset.actor || 'System';
+    const timeStr = btn.dataset.time || '';
+    const reason = btn.dataset.reason || 'No summary provided.';
+    const oldRaw = (btn.dataset.old || '').trim();
+    const newRaw = (btn.dataset.new || '').trim();
+
+    let diffHtml = '';
+    if (!oldRaw && !newRaw) {
+        diffHtml = `<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">No snapshot data was recorded for this event.</div>`;
+    } else {
+        if (oldRaw) {
+            diffHtml += `
+            <div class="space-y-1.5">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-rose-700">− Before (Removed)</div>
+                <pre class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 overflow-x-auto whitespace-pre-wrap">${oldRaw}</pre>
+            </div>`;
+        }
+        if (newRaw) {
+            diffHtml += `
+            <div class="space-y-1.5">
+                <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">+ After (Added / Updated)</div>
+                <pre class="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900 overflow-x-auto whitespace-pre-wrap">${newRaw}</pre>
+            </div>`;
+        }
+    }
+
+    const bodyHtml = `
+    <div class="space-y-4">
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-xs">
+            <div class="font-semibold text-slate-900">${reason}</div>
+            <div class="text-[11px] text-slate-500">${eventName} • ${actor} • ${timeStr}</div>
+        </div>
+        <div class="space-y-3">
+            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Slot &amp; Snapshot Changes</div>
+            ${diffHtml}
+        </div>
+    </div>`;
+
+    if (window.openGlobalDrawer) {
+        window.openGlobalDrawer({
+            title: `Version Diff — ${version}`,
+            subtitle: `${eventName} • ${actor}`,
+            bodyHtml: bodyHtml,
+            footerHtml: '<button type="button" onclick="window.closeGlobalDrawer()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Close</button>'
+        });
+    }
+}
+</script>
 {% endblock %}
