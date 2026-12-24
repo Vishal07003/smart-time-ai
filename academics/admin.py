@@ -2,7 +2,6 @@ from django.contrib import admin
 
 from .models import (
     Classroom,
-    Department,
     Division,
     Laboratory,
     Program,
@@ -21,26 +20,17 @@ from .models import (
 )
 
 
-@admin.register(Department)
-class DepartmentAdmin(admin.ModelAdmin):
-    list_display = ("name", "code", "created_at", "updated_at")
-    search_fields = ("name", "code")
-    ordering = ("name",)
-    readonly_fields = ("id", "created_at", "updated_at")
-
-
 @admin.register(Program)
 class ProgramAdmin(admin.ModelAdmin):
     list_display = (
         "name",
         "code",
-        "department",
         "duration_years",
         "created_at",
     )
-    list_filter = ("department", "duration_years")
-    search_fields = ("name", "code", "department__name", "department__code")
-    ordering = ("department", "name")
+    list_filter = ("duration_years",)
+    search_fields = ("name", "code")
+    ordering = ("name",)
     readonly_fields = ("id", "created_at", "updated_at")
 
 
@@ -52,7 +42,7 @@ class SemesterAdmin(admin.ModelAdmin):
         "academic_year",
         "created_at",
     )
-    list_filter = ("academic_year", "number", "program__department", "program")
+    list_filter = ("academic_year", "number", "program")
     search_fields = ("program__name", "program__code", "academic_year")
     ordering = ("academic_year", "program", "number")
     readonly_fields = ("id", "created_at", "updated_at")
@@ -68,7 +58,6 @@ class DivisionAdmin(admin.ModelAdmin):
     )
     list_filter = (
         "semester__academic_year",
-        "semester__program__department",
         "semester__program",
     )
     search_fields = ("name", "semester__program__name", "semester__program__code")
@@ -91,7 +80,7 @@ class SubjectAdmin(admin.ModelAdmin):
         "weekly_practicals",
         "duration_minutes",
     )
-    list_filter = ("type", "program__department", "program")
+    list_filter = ("type", "program")
     search_fields = ("name", "code", "program__name", "program__code")
     ordering = ("program", "code")
     readonly_fields = ("id", "created_at", "updated_at")
@@ -133,7 +122,6 @@ class TeacherAvailabilityAdmin(admin.ModelAdmin):
     list_filter = (
         "day",
         "is_available",
-        "teacher__department",
     )
     search_fields = (
         "teacher__employee_code",
@@ -155,7 +143,6 @@ class TeacherLeaveAdmin(admin.ModelAdmin):
     )
     list_filter = (
         "status",
-        "teacher__department",
         "start_date",
         "end_date",
     )
@@ -231,7 +218,6 @@ class TimetableAdmin(admin.ModelAdmin):
     list_filter = (
         "status",
         "academic_year",
-        "semester__program__department",
         "semester__program",
     )
     search_fields = (

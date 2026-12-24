@@ -4,7 +4,6 @@ from accounts.models import TeacherProfile
 from .models import (
     Notification,
     Classroom,
-    Department,
     Division,
     Examination,
     ExamSchedule,
@@ -34,56 +33,15 @@ from .validators import (
 )
 
 
-class DepartmentSerializer(serializers.ModelSerializer):
-    """
-    Serializer for Department model with case-insensitive unique code validation.
-    """
-
-    class Meta:
-        model = Department
-        fields = [
-            "id",
-            "name",
-            "code",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = ["id", "created_at", "updated_at"]
-
-    def validate_name(self, value):
-        return validate_non_empty_name(value, "Department name")
-
-    def validate_code(self, value):
-        cleaned = validate_code_format(value)
-        qs = Department.objects.filter(code__iexact=cleaned)
-        if self.instance:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError(
-                "A department with this code already exists."
-            )
-        return cleaned
-
-
 class ProgramSerializer(serializers.ModelSerializer):
     """
-    Serializer for Program model with department nested read details.
+    Serializer for Program model.
     """
-
-    department_name = serializers.CharField(
-        source="department.name", read_only=True
-    )
-    department_code = serializers.CharField(
-        source="department.code", read_only=True
-    )
 
     class Meta:
         model = Program
         fields = [
             "id",
-            "department",
-            "department_name",
-            "department_code",
             "name",
             "code",
             "duration_years",
@@ -92,8 +50,6 @@ class ProgramSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
-            "department_name",
-            "department_code",
             "created_at",
             "updated_at",
         ]
@@ -122,14 +78,11 @@ class ProgramSerializer(serializers.ModelSerializer):
 
 class SemesterSerializer(serializers.ModelSerializer):
     """
-    Serializer for Semester model with program and department read-only attributes.
+    Serializer for Semester model with program read-only attributes.
     """
 
     program_name = serializers.CharField(source="program.name", read_only=True)
     program_code = serializers.CharField(source="program.code", read_only=True)
-    department_name = serializers.CharField(
-        source="program.department.name", read_only=True
-    )
 
     class Meta:
         model = Semester
@@ -138,7 +91,6 @@ class SemesterSerializer(serializers.ModelSerializer):
             "program",
             "program_name",
             "program_code",
-            "department_name",
             "number",
             "academic_year",
             "created_at",
@@ -148,7 +100,6 @@ class SemesterSerializer(serializers.ModelSerializer):
             "id",
             "program_name",
             "program_code",
-            "department_name",
             "created_at",
             "updated_at",
         ]

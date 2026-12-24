@@ -13,57 +13,6 @@ from .validators import (
     validate_code_format,
     validate_non_empty_name,
 )
-class Department(models.Model):
-    """
-    Academic Department (e.g. Computer Science, Mechanical Engineering).
-    """
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    name = models.CharField(
-        max_length=150,
-        help_text="Full department name (e.g., Computer Engineering)",
-    )
-    code = models.CharField(
-        max_length=20,
-        unique=True,
-        help_text="Unique department code (e.g., CS, MECH, IT)",
-    )
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        ordering = ["name"]
-        verbose_name = "Department"
-        verbose_name_plural = "Departments"
-        constraints = [
-            models.UniqueConstraint(
-                Lower("code"),
-                name="unique_lower_department_code",
-            ),
-        ]
-
-    def __str__(self):
-        return f"{self.name} ({self.code})"
-
-    def clean(self):
-        super().clean()
-        if self.name:
-            self.name = validate_non_empty_name(self.name, "Department name")
-        if self.code:
-            self.code = validate_code_format(self.code)
-            # Case-insensitive duplicate check
-            qs = Department.objects.filter(code__iexact=self.code)
-            if self.pk:
-                qs = qs.exclude(pk=self.pk)
-            if qs.exists():
-                raise ValidationError({"code": "A department with this code already exists."})
-
-    def save(self, *args, **kwargs):
-        if self.name:
-            self.name = normalize_string(self.name)
-        if self.code:
-            self.code = normalize_code(self.code)
-        super().save(*args, **kwargs)
 
 
 class Program(models.Model):
@@ -72,12 +21,6 @@ class Program(models.Model):
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    department = models.ForeignKey(
-        Department,
-        on_delete=models.CASCADE,
-        related_name="programs",
-        help_text="Parent department offering this program",
-    )
     name = models.CharField(
         max_length=150,
         help_text="Full program name (e.g., Bachelor of Technology in Computer Science)",
