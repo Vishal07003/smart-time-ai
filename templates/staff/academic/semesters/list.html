@@ -37,9 +37,6 @@
 
     <!-- Academic Navigation Tabs -->
     <div class="flex items-center gap-2 border-b border-slate-200/80 pb-2 text-xs font-semibold overflow-x-auto">
-        <a href="{% url 'staff:academic_departments' %}" class="px-3.5 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition">
-            Departments
-        </a>
         <a href="{% url 'staff:academic_programs' %}" class="px-3.5 py-2 rounded-xl text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition">
             Programs
         </a>
@@ -149,7 +146,6 @@
                         <tr class="border-b border-slate-200/80 bg-slate-50/50 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                             <th class="py-3 px-4 sm:px-6">Semester</th>
                             <th class="py-3 px-4">Program</th>
-                            <th class="py-3 px-4">Department</th>
                             <th class="py-3 px-4">Academic Year</th>
                             <th class="py-3 px-4">Divisions</th>
                             <th class="py-3 px-4 sm:px-6 text-right">Actions</th>
@@ -166,14 +162,6 @@
                                         {{ s.program.code }}
                                     </span>
                                     <span class="text-slate-600 text-xs ml-1.5">{{ s.program.name }}</span>
-                                </td>
-                                <td class="py-3.5 px-4">
-                                    {% if s.program.department %}
-                                        <div class="font-medium text-slate-800 text-xs">{{ s.program.department.name }}</div>
-                                        <div class="text-[11px] text-slate-400 font-mono">{{ s.program.department.code }}</div>
-                                    {% else %}
-                                        <span class="text-slate-400 text-xs italic">—</span>
-                                    {% endif %}
                                 </td>
                                 <td class="py-3.5 px-4 whitespace-nowrap text-slate-700 font-mono text-xs">
                                     {{ s.academic_year }}
