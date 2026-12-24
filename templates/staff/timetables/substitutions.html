@@ -107,22 +107,26 @@
                 </div>
 
                 {% if item.candidates %}
-                <form method="post" class="flex flex-wrap items-center gap-2">
-                    {% csrf_token %}
-                    <input type="hidden" name="slot_id" value="{{ item.slot_id }}">
-                    <input type="hidden" name="leave_id" value="{{ selected_leave.id }}">
-                    <select name="substitute_teacher_id" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white min-w-[240px]" required>
-                        {% for cand in item.candidates %}
-                        <option value="{{ cand.teacher_id }}">
-                            {{ cand.name }} ({{ cand.employee_code }}) — Load {{ cand.current_load }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                    <input type="text" name="reason" placeholder="Optional reason" class="px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white w-36">
-                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition">
-                        Assign
-                    </button>
-                </form>
+                <template id="cands-{{ forloop.counter }}">
+                    {% for cand in item.candidates %}
+                    <option value="{{ cand.teacher_id }}">
+                        {{ cand.name }} ({{ cand.employee_code }}) — Load {{ cand.current_load }} • Priority {{ cand.priority }}
+                    </option>
+                    {% endfor %}
+                </template>
+                <button type="button"
+                        onclick="openAssignSubModal(this)"
+                        data-slot-id="{{ item.slot_id }}"
+                        data-leave-id="{{ selected_leave.id }}"
+                        data-teacher="{{ suggestions_data.teacher.name }}"
+                        data-subject="{{ item.subject.code }} — {{ item.subject.name }}"
+                        data-division="Div {{ item.division.name }}"
+                        data-when="{{ item.day }} {{ item.start_time|slice:":5" }}–{{ item.end_time|slice:":5" }}"
+                        data-room="{% if item.classroom %}{{ item.classroom.room_number }}{% elif item.laboratory %}{{ item.laboratory.lab_number }}{% else %}—{% endif %}"
+                        data-cands-id="cands-{{ forloop.counter }}"
+                        class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition">
+                    Assign
+                </button>
                 {% else %}
                 <span class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5">
                     No eligible substitute available
@@ -189,9 +193,26 @@
 
     <!-- Substitution Queue / Recent Substitutions -->
     <div class="bg-white rounded-2xl border border-slate-200/70 shadow-xs overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h2 class="text-sm font-bold text-slate-900">Substitution Queue</h2>
-            <span class="text-[11px] text-slate-400">Showing {{ recent_substitutions|length }} record{{ recent_substitutions|length|pluralize }}</span>
+        <div class="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h2 class="text-sm font-bold text-slate-900">Substitution Queue</h2>
+                <span class="text-[11px] text-slate-400">Showing {{ recent_substitutions|length }} of {{ total_sub_count }} record{{ total_sub_count|pluralize }}</span>
+            </div>
+            <form method="get" class="flex flex-wrap items-center gap-2">
+                {% if selected_leave %}<input type="hidden" name="leave" value="{{ selected_leave.id }}">{% endif %}
+                <input type="text" name="q" value="{{ queue_q }}" placeholder="Search teacher, subject, division..."
+                       class="px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-white w-56">
+                <select name="sub_status" onchange="this.form.submit()" class="px-3 py-1.5 text-xs border border-slate-200 rounded-xl bg-white text-slate-700">
+                    <option value="">All Statuses</option>
+                    {% for val, label in status_choices %}
+                    <option value="{{ val }}" {% if queue_status == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 transition">Filter</button>
+                {% if queue_q or queue_status %}
+                <a href="{% url 'staff:substitutions' %}{% if selected_leave %}?leave={{ selected_leave.id }}{% endif %}" class="text-xs font-semibold text-slate-500 hover:text-slate-800">Clear</a>
+                {% endif %}
+            </form>
         </div>
         <div class="overflow-x-auto">
             <table class="w-full text-xs text-left">
@@ -201,7 +222,8 @@
                         <th class="px-4 py-3">Subject &amp; Division</th>
                         <th class="px-4 py-3">Absent Teacher</th>
                         <th class="px-4 py-3">Substitute Teacher</th>
-                        <th class="px-5 py-3 text-right">Status</th>
+                        <th class="px-4 py-3">Status</th>
+                        <th class="px-5 py-3 text-right">Action</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -220,16 +242,176 @@
                         <td class="px-4 py-3.5 font-semibold text-slate-900">
                             {{ sub.substitute_teacher.user.get_full_name|default:sub.substitute_teacher.user.username }}
                         </td>
-                        <td class="px-5 py-3.5 text-right">
-                            <span class="inline-flex px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-100 font-semibold text-[10px]">{{ sub.status }}</span>
+                        <td class="px-4 py-3.5">
+                            <span class="inline-flex px-2.5 py-0.5 rounded-full {% if sub.status == 'CONFIRMED' %}bg-emerald-50 text-emerald-700 border border-emerald-100{% elif sub.status == 'CANCELLED' %}bg-slate-100 text-slate-500 border border-slate-200{% else %}bg-amber-50 text-amber-700 border border-amber-100{% endif %} font-semibold text-[10px]">{{ sub.status }}</span>
+                        </td>
+                        <td class="px-5 py-3.5 text-right whitespace-nowrap">
+                            {% if sub.status == 'CONFIRMED' and sub.replacement_candidates %}
+                            <template id="change-cands-{{ sub.id }}">
+                                {% for cand in sub.replacement_candidates %}
+                                <option value="{{ cand.teacher_id }}">{{ cand.name }} ({{ cand.employee_code }}) — Load {{ cand.current_load }}</option>
+                                {% endfor %}
+                            </template>
+                            <button type="button"
+                                    onclick="openChangeSubModal(this)"
+                                    data-sub-id="{{ sub.id }}"
+                                    data-orig="{{ sub.absent_teacher.user.get_full_name|default:sub.absent_teacher.user.username }}"
+                                    data-curr="{{ sub.substitute_teacher.user.get_full_name|default:sub.substitute_teacher.user.username }}"
+                                    data-subject="{{ sub.timetable_slot.subject.code }} — {{ sub.timetable_slot.subject.name }}"
+                                    data-when="{{ sub.timetable_slot.day }} {{ sub.timetable_slot.start_time|time:'h:i A' }}"
+                                    data-cands-id="change-cands-{{ sub.id }}"
+                                    class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 transition">
+                                Change
+                            </button>
+                            {% elif sub.status == 'CONFIRMED' %}
+                            <span class="text-[10px] text-slate-400">No replacement</span>
+                            {% else %}
+                            <span class="text-[10px] text-slate-400">—</span>
+                            {% endif %}
                         </td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="5" class="px-5 py-8 text-center text-slate-400">No substitution records yet.</td></tr>
+                    <tr><td colspan="6" class="px-5 py-8 text-center text-slate-400">No substitution records yet.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
 </div>
+
+<!-- Centered Assign Substitute Modal -->
+<div id="assignSubModal"
+     class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
+     onclick="if (event.target === this) closeAssignSubModal()">
+    <div class="w-full max-w-[540px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+         role="dialog" aria-modal="true" aria-labelledby="assignSubModalTitle">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <div>
+                <h2 id="assignSubModalTitle" class="text-sm font-bold text-slate-900">Assign Substitute Teacher</h2>
+                <p id="assignSubSubtitle" class="text-[11px] text-slate-500 mt-0.5"></p>
+            </div>
+            <button type="button" onclick="closeAssignSubModal()" aria-label="Close"
+                    class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+
+        <form method="post" class="flex flex-col flex-1 min-h-0">
+            {% csrf_token %}
+            <input type="hidden" id="asSlotId" name="slot_id" value="">
+            <input type="hidden" id="asLeaveId" name="leave_id" value="">
+            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                <div class="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                    <div><div class="text-[10px] text-slate-500">Original Teacher</div><div id="asOrigTeacher" class="font-semibold text-slate-900"></div></div>
+                    <div><div class="text-[10px] text-slate-500">Day &amp; Time</div><div id="asWhen" class="font-semibold text-slate-900"></div></div>
+                    <div><div class="text-[10px] text-slate-500">Subject</div><div id="asSubject" class="font-semibold text-slate-900"></div></div>
+                    <div><div class="text-[10px] text-slate-500">Division / Room</div><div id="asDivRoom" class="font-semibold text-slate-900"></div></div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Eligible Substitute Teacher</label>
+                    <select id="asCandidateSelect" name="substitute_teacher_id" required
+                            class="w-full px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl bg-white"></select>
+                    <p class="text-[11px] text-slate-400 mt-1">All eligibility, availability, leave, and clash checks are revalidated on submission.</p>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Reason (optional)</label>
+                    <input type="text" name="reason" placeholder="Optional note for this assignment"
+                           class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                </div>
+            </div>
+            <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2.5 shrink-0">
+                <button type="button" onclick="closeAssignSubModal()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Confirm Assignment</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Centered Change Substitute Modal -->
+<div id="changeSubModal"
+     class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
+     onclick="if (event.target === this) closeChangeSubModal()">
+    <div class="w-full max-w-[540px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+         role="dialog" aria-modal="true" aria-labelledby="changeSubModalTitle">
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <div>
+                <h2 id="changeSubModalTitle" class="text-sm font-bold text-slate-900">Change Substitute Teacher</h2>
+                <p id="changeSubSubtitle" class="text-[11px] text-slate-500 mt-0.5"></p>
+            </div>
+            <button type="button" onclick="closeChangeSubModal()" aria-label="Close"
+                    class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+
+        <form method="post" class="flex flex-col flex-1 min-h-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="change_substitute">
+            <input type="hidden" id="csSubId" name="substitution_id" value="">
+            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                <div class="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
+                    <div><div class="text-[10px] text-slate-500">Original Teacher</div><div id="csOrigTeacher" class="font-semibold text-slate-900"></div></div>
+                    <div><div class="text-[10px] text-slate-500">Current Substitute</div><div id="csCurrTeacher" class="font-semibold text-indigo-700"></div></div>
+                    <div><div class="text-[10px] text-slate-500">Subject</div><div id="csSubject" class="font-semibold text-slate-900"></div></div>
+                    <div><div class="text-[10px] text-slate-500">Day &amp; Time</div><div id="csWhen" class="font-semibold text-slate-900"></div></div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Replacement Substitute Teacher</label>
+                    <select id="csCandidateSelect" name="substitute_teacher_id" required
+                            class="w-full px-3.5 py-2.5 text-xs border border-slate-300 rounded-xl bg-white"></select>
+                    <p class="text-[11px] text-slate-400 mt-1">Previous assignment is preserved as CANCELLED in history.</p>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Reason for Change (optional)</label>
+                    <input type="text" name="reason" placeholder="Reason for reassignment"
+                           class="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+                </div>
+            </div>
+            <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2.5 shrink-0">
+                <button type="button" onclick="closeChangeSubModal()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Confirm Change</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+function openAssignSubModal(btn) {
+    document.getElementById('asSlotId').value = btn.dataset.slotId || '';
+    document.getElementById('asLeaveId').value = btn.dataset.leaveId || '';
+    document.getElementById('asOrigTeacher').textContent = btn.dataset.teacher || '—';
+    document.getElementById('asWhen').textContent = btn.dataset.when || '—';
+    document.getElementById('asSubject').textContent = btn.dataset.subject || '—';
+    document.getElementById('asDivRoom').textContent = `${btn.dataset.division || '—'} • ${btn.dataset.room || '—'}`;
+    document.getElementById('assignSubSubtitle').textContent = `${btn.dataset.subject || ''} • ${btn.dataset.when || ''}`;
+    const tpl = document.getElementById(btn.dataset.candsId);
+    const sel = document.getElementById('asCandidateSelect');
+    sel.innerHTML = tpl ? tpl.innerHTML : '';
+    document.getElementById('assignSubModal').classList.remove('hidden');
+}
+function closeAssignSubModal() {
+    document.getElementById('assignSubModal').classList.add('hidden');
+}
+function openChangeSubModal(btn) {
+    document.getElementById('csSubId').value = btn.dataset.subId || '';
+    document.getElementById('csOrigTeacher').textContent = btn.dataset.orig || '—';
+    document.getElementById('csCurrTeacher').textContent = btn.dataset.curr || '—';
+    document.getElementById('csSubject').textContent = btn.dataset.subject || '—';
+    document.getElementById('csWhen').textContent = btn.dataset.when || '—';
+    document.getElementById('changeSubSubtitle').textContent = `${btn.dataset.subject || ''} • ${btn.dataset.when || ''}`;
+    const tpl = document.getElementById(btn.dataset.candsId);
+    const sel = document.getElementById('csCandidateSelect');
+    sel.innerHTML = tpl ? tpl.innerHTML : '';
+    document.getElementById('changeSubModal').classList.remove('hidden');
+}
+function closeChangeSubModal() {
+    document.getElementById('changeSubModal').classList.add('hidden');
+}
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+        closeAssignSubModal();
+        closeChangeSubModal();
+    }
+});
+</script>
 {% endblock %}
