@@ -49,8 +49,6 @@
                 <p class="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
                     <span class="font-medium text-slate-700">{{ teacher.designation|default:"Faculty" }}</span>
                     <span>&bull;</span>
-                    <span>Department of {{ teacher.department.name }}</span>
-                    <span>&bull;</span>
                     <span class="text-slate-400">{{ teacher.user.email }}</span>
                 </p>
             </div>
@@ -127,8 +125,6 @@
                 <span class="font-mono font-semibold text-slate-900 mt-1 block">{{ teacher.employee_code }}</span>
             </div>
             <div>
-                <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Department</span>
-                <span class="font-medium text-slate-900 mt-1 block">{{ teacher.department.name }} ({{ teacher.department.code }})</span>
             </div>
             <div>
                 <span class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">Designation</span>
