@@ -40,7 +40,7 @@ def normalize_code(value: str) -> str:
 
 def validate_code_format(value: str) -> str:
     """
-    Validates code format for Department, Program, and Subject:
+    Validates code format for Program and Subject:
     - 2 to 30 characters
     - Letters, numbers, hyphens, underscores, and dots only
     - No spaces

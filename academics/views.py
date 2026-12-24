@@ -15,7 +15,6 @@ from accounts.models import TeacherProfile, User
 from accounts.permissions import IsStaffRole, IsStudentRole, IsTeacherRole
 from .models import (
     Classroom,
-    Department,
     Division,
     Examination,
     ExamSchedule,
@@ -47,7 +46,6 @@ from .serializers import (
     ClassroomSerializer,
     ConstraintGenerateTimetableRequestSerializer,
     ConstraintParseAndValidateRequestSerializer,
-    DepartmentSerializer,
     DivisionSerializer,
     ExaminationSerializer,
     ExamScheduleSerializer,
@@ -83,43 +81,18 @@ from .services.substitute_service import SubstituteSuggestionService
 from .services.teacher_dashboard_service import TeacherDashboardService
 from .services.timetable_generator import TimetableGenerationService
 
-
-class DepartmentViewSet(viewsets.ModelViewSet):
-    """
-    CRUD ViewSet for Department model.
-    - Staff: Full CRUD
-    - Teacher/Student: Read-only
-    """
-
-    queryset = Department.objects.all()
-    serializer_class = DepartmentSerializer
-    permission_classes = [IsStaffOrReadOnlyAcademic]
-    filter_backends = [SearchFilter, OrderingFilter]
-    search_fields = ["name", "code"]
-    ordering_fields = ["name", "code", "created_at"]
-    ordering = ["name"]
-
-
 class ProgramViewSet(viewsets.ModelViewSet):
     """
     CRUD ViewSet for Program model.
-    - Supports filtering by `?department={id}`
     """
 
-    queryset = Program.objects.select_related("department").all()
+    queryset = Program.objects.all()
     serializer_class = ProgramSerializer
     permission_classes = [IsStaffOrReadOnlyAcademic]
     filter_backends = [SearchFilter, OrderingFilter]
-    search_fields = ["name", "code", "department__name", "department__code"]
+    search_fields = ["name", "code"]
     ordering_fields = ["name", "code", "duration_years", "created_at"]
     ordering = ["name"]
-
-    def get_queryset(self):
-        queryset = super().get_queryset()
-        department_id = self.request.query_params.get("department")
-        if department_id:
-            queryset = queryset.filter(department_id=department_id)
-        return queryset
 
 
 class SemesterViewSet(viewsets.ModelViewSet):
@@ -128,7 +101,7 @@ class SemesterViewSet(viewsets.ModelViewSet):
     - Supports filtering by `?program={id}`
     """
 
-    queryset = Semester.objects.select_related("program", "program__department").all()
+    queryset = Semester.objects.select_related("program").all()
     serializer_class = SemesterSerializer
     permission_classes = [IsStaffOrReadOnlyAcademic]
     filter_backends = [SearchFilter, OrderingFilter]
@@ -154,7 +127,7 @@ class DivisionViewSet(viewsets.ModelViewSet):
     """
 
     queryset = Division.objects.select_related(
-        "semester", "semester__program", "semester__program__department"
+        "semester", "semester__program"
     ).all()
     serializer_class = DivisionSerializer
     permission_classes = [IsStaffOrReadOnlyAcademic]
@@ -177,7 +150,7 @@ class SubjectViewSet(viewsets.ModelViewSet):
     - Supports filtering by `?program={id}` and `?type={LECTURE|PRACTICAL|TUTORIAL}`
     """
 
-    queryset = Subject.objects.select_related("program", "program__department").all()
+    queryset = Subject.objects.select_related("program").all()
     serializer_class = SubjectSerializer
     permission_classes = [IsStaffOrReadOnlyAcademic]
     filter_backends = [SearchFilter, OrderingFilter]
@@ -250,7 +223,7 @@ class TeacherAvailabilityViewSet(viewsets.ModelViewSet):
     """
 
     queryset = TeacherAvailability.objects.select_related(
-        "teacher", "teacher__user", "teacher__department"
+        "teacher", "teacher__user"
     ).all()
     serializer_class = TeacherAvailabilitySerializer
     permission_classes = [IsAuthenticated, IsStaffOrTeacherOwnerAvailability]
@@ -312,7 +285,7 @@ class TeacherLeaveViewSet(viewsets.ModelViewSet):
     """
 
     queryset = TeacherLeave.objects.select_related(
-        "teacher", "teacher__user", "teacher__department"
+        "teacher", "teacher__user"
     ).all()
     serializer_class = TeacherLeaveSerializer
     permission_classes = [IsAuthenticated, IsStaffOrTeacherOwnerLeave]
@@ -462,7 +435,7 @@ class TimetableViewSet(viewsets.ModelViewSet):
     """
 
     queryset = Timetable.objects.select_related(
-        "semester", "semester__program", "semester__program__department", "created_by"
+        "semester", "semester__program", "created_by"
     ).all()
     serializer_class = TimetableSerializer
     permission_classes = [IsAuthenticated, IsStaffOrReadOnlyPublishedTimetable]
@@ -1331,242 +1304,6 @@ class ReschedulingSuggestionsView(APIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class ExaminationViewSet(viewsets.ModelViewSet):
-    queryset = Examination.objects.select_related("semester", "semester__program").all()
-    serializer_class = ExaminationSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(semester_id=user.student_profile.division.semester_id)
-        return qs
-
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot update an already published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot delete an already published examination."}
-            )
-        instance.delete()
-
-
-class ExamScheduleViewSet(viewsets.ModelViewSet):
-    queryset = ExamSchedule.objects.select_related(
-        "examination", "subject", "classroom", "laboratory"
-    ).all()
-    serializer_class = ExamScheduleSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(examination__status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(examination__semester_id=user.student_profile.division.semester_id)
-        exam_id = self.request.query_params.get("examination")
-        if exam_id:
-            qs = qs.filter(examination_id=exam_id)
-        return qs
-
-    def perform_create(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        examination = serializer.validated_data.get("examination")
-        if examination and examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot add schedules to a published examination."}
-            )
-        serializer.save()
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot update schedules belonging to a published examination."}
-            )
-        new_exam = serializer.validated_data.get("examination")
-        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot move a schedule to a published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot delete schedules belonging to a published examination."}
-            )
-        instance.delete()
-
-
-class TeacherAcademicAssignmentsView(APIView):
-    permission_classes = [IsAuthenticated, IsTeacherRole]
-
-    def get(self, request, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        teacher = getattr(request.user, "teacher_profile", None)
-        if not teacher:
-            return Response({"detail": "Teacher profile not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-        divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-        students = StudentProfile.objects.filter(
-            division__in=divisions, status=StudentProfile.Status.ACTIVE, user__is_active=True
-        ).select_related("user", "division")
-
-        return Response(
-            {
-                "subjects": [
-                    {
-                        "id": str(s.id),
-                        "code": s.code,
-                        "name": s.name,
-                        "program": s.program.code,
-                    }
-                    for s in subjects
-                ],
-                "divisions": [
-                    {
-                        "id": str(d.id),
-                        "name": d.name,
-                        "semester_id": str(d.semester_id),
-                        "semester_number": d.semester.number,
-                        "academic_year": d.semester.academic_year,
-                    }
-                    for d in divisions
-                ],
-                "students": [
-                    {
-                        "id": str(st.id),
-                        "student_code": st.student_code,
-                        "roll_number": st.roll_number,
-                        "name": st.user.get_full_name() or st.user.username,
-                        "division_id": str(st.division_id),
-                        "division_name": st.division.name,
-                    }
-                    for st in students
-                ],
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class StudentMarkViewSet(viewsets.ModelViewSet):
-    queryset = StudentMark.objects.select_related(
-        "exam_schedule", "exam_schedule__subject", "exam_schedule__examination",
-        "student", "student__user", "student__division",
-    ).all()
-    serializer_class = StudentMarkSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        from .services.academic_results_service import AcademicResultsService
-
-        qs = super().get_queryset()
-        user = self.request.user
-        if user.role == User.Role.STUDENT:
-            if not hasattr(user, "student_profile"):
-                return qs.none()
-            qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role != User.Role.STAFF:
-            return qs.none()
-
-        schedule_id = self.request.query_params.get("exam_schedule")
-        if schedule_id:
-            qs = qs.filter(exam_schedule_id=schedule_id)
-        status_param = self.request.query_params.get("status")
-        if status_param and user.role != User.Role.STUDENT:
-            qs = qs.filter(status=status_param.upper())
-        return qs
-
-    def create(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                student_id=request.data.get("student"),
-                marks_obtained=request.data.get("marks_obtained", 0),
-                is_absent=bool(request.data.get("is_absent", False)),
-                remarks=request.data.get("remarks", ""),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_201_CREATED)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        instance = self.get_object()
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=instance.exam_schedule_id,
-                student_id=instance.student_id,
-                marks_obtained=request.data.get("marks_obtained", instance.marks_obtained),
-                is_absent=bool(request.data.get("is_absent", instance.is_absent)),
-                remarks=request.data.get("remarks", instance.remarks),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["post"], url_path="publish")
-    def publish(self, request):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            count = AcademicResultsService.publish_marks(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                division_id=request.data.get("division"),
-            )
-            return Response({"published_count": count}, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["get"], url_path="audit-history")
-    def audit_history(self, request):
-        if request.user.role != User.Role.STAFF:
-            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
-        qs = MarksAuditLog.objects.select_related(
-            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).all()
-        return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
-
-
 class StudentResultsView(APIView):
     permission_classes = [IsAuthenticated, IsStudentRole]
 
@@ -1578,35 +1315,6 @@ class StudentResultsView(APIView):
             return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
         results = AcademicResultsService.get_student_published_results(student)
         return Response({"results": results}, status=status.HTTP_200_OK)
-
-
-class StudentMarksheetPDFView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, examination_id, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        if request.user.role == User.Role.STUDENT:
-            student = getattr(request.user, "student_profile", None)
-            if not student:
-                return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
-        elif request.user.role == User.Role.STAFF:
-            student_id = request.query_params.get("student")
-            student = StudentProfile.objects.filter(id=student_id).first() if student_id else None
-            if not student:
-                return Response({"detail": "Valid student query parameter is required."}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
-
-        try:
-            pdf_bytes = AcademicResultsService.generate_marksheet_pdf(student, examination_id)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-        response = HttpResponse(pdf_bytes, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="marksheet_{student.student_code}.pdf"'
-        return response
 
 
 def _authenticate_iot_device(request):
@@ -1782,242 +1490,6 @@ class ReschedulingConfirmView(APIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class ExaminationViewSet(viewsets.ModelViewSet):
-    queryset = Examination.objects.select_related("semester", "semester__program").all()
-    serializer_class = ExaminationSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(semester_id=user.student_profile.division.semester_id)
-        return qs
-
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot update an already published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot delete an already published examination."}
-            )
-        instance.delete()
-
-
-class ExamScheduleViewSet(viewsets.ModelViewSet):
-    queryset = ExamSchedule.objects.select_related(
-        "examination", "subject", "classroom", "laboratory"
-    ).all()
-    serializer_class = ExamScheduleSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(examination__status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(examination__semester_id=user.student_profile.division.semester_id)
-        exam_id = self.request.query_params.get("examination")
-        if exam_id:
-            qs = qs.filter(examination_id=exam_id)
-        return qs
-
-    def perform_create(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        examination = serializer.validated_data.get("examination")
-        if examination and examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot add schedules to a published examination."}
-            )
-        serializer.save()
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot update schedules belonging to a published examination."}
-            )
-        new_exam = serializer.validated_data.get("examination")
-        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot move a schedule to a published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot delete schedules belonging to a published examination."}
-            )
-        instance.delete()
-
-
-class TeacherAcademicAssignmentsView(APIView):
-    permission_classes = [IsAuthenticated, IsTeacherRole]
-
-    def get(self, request, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        teacher = getattr(request.user, "teacher_profile", None)
-        if not teacher:
-            return Response({"detail": "Teacher profile not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-        divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-        students = StudentProfile.objects.filter(
-            division__in=divisions, status=StudentProfile.Status.ACTIVE, user__is_active=True
-        ).select_related("user", "division")
-
-        return Response(
-            {
-                "subjects": [
-                    {
-                        "id": str(s.id),
-                        "code": s.code,
-                        "name": s.name,
-                        "program": s.program.code,
-                    }
-                    for s in subjects
-                ],
-                "divisions": [
-                    {
-                        "id": str(d.id),
-                        "name": d.name,
-                        "semester_id": str(d.semester_id),
-                        "semester_number": d.semester.number,
-                        "academic_year": d.semester.academic_year,
-                    }
-                    for d in divisions
-                ],
-                "students": [
-                    {
-                        "id": str(st.id),
-                        "student_code": st.student_code,
-                        "roll_number": st.roll_number,
-                        "name": st.user.get_full_name() or st.user.username,
-                        "division_id": str(st.division_id),
-                        "division_name": st.division.name,
-                    }
-                    for st in students
-                ],
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class StudentMarkViewSet(viewsets.ModelViewSet):
-    queryset = StudentMark.objects.select_related(
-        "exam_schedule", "exam_schedule__subject", "exam_schedule__examination",
-        "student", "student__user", "student__division",
-    ).all()
-    serializer_class = StudentMarkSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        from .services.academic_results_service import AcademicResultsService
-
-        qs = super().get_queryset()
-        user = self.request.user
-        if user.role == User.Role.STUDENT:
-            if not hasattr(user, "student_profile"):
-                return qs.none()
-            qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role != User.Role.STAFF:
-            return qs.none()
-
-        schedule_id = self.request.query_params.get("exam_schedule")
-        if schedule_id:
-            qs = qs.filter(exam_schedule_id=schedule_id)
-        status_param = self.request.query_params.get("status")
-        if status_param and user.role != User.Role.STUDENT:
-            qs = qs.filter(status=status_param.upper())
-        return qs
-
-    def create(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                student_id=request.data.get("student"),
-                marks_obtained=request.data.get("marks_obtained", 0),
-                is_absent=bool(request.data.get("is_absent", False)),
-                remarks=request.data.get("remarks", ""),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_201_CREATED)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        instance = self.get_object()
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=instance.exam_schedule_id,
-                student_id=instance.student_id,
-                marks_obtained=request.data.get("marks_obtained", instance.marks_obtained),
-                is_absent=bool(request.data.get("is_absent", instance.is_absent)),
-                remarks=request.data.get("remarks", instance.remarks),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["post"], url_path="publish")
-    def publish(self, request):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            count = AcademicResultsService.publish_marks(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                division_id=request.data.get("division"),
-            )
-            return Response({"published_count": count}, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["get"], url_path="audit-history")
-    def audit_history(self, request):
-        if request.user.role != User.Role.STAFF:
-            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
-        qs = MarksAuditLog.objects.select_related(
-            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).all()
-        return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
-
-
 class StudentResultsView(APIView):
     permission_classes = [IsAuthenticated, IsStudentRole]
 
@@ -2029,35 +1501,6 @@ class StudentResultsView(APIView):
             return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
         results = AcademicResultsService.get_student_published_results(student)
         return Response({"results": results}, status=status.HTTP_200_OK)
-
-
-class StudentMarksheetPDFView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, examination_id, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        if request.user.role == User.Role.STUDENT:
-            student = getattr(request.user, "student_profile", None)
-            if not student:
-                return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
-        elif request.user.role == User.Role.STAFF:
-            student_id = request.query_params.get("student")
-            student = StudentProfile.objects.filter(id=student_id).first() if student_id else None
-            if not student:
-                return Response({"detail": "Valid student query parameter is required."}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
-
-        try:
-            pdf_bytes = AcademicResultsService.generate_marksheet_pdf(student, examination_id)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-        response = HttpResponse(pdf_bytes, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="marksheet_{student.student_code}.pdf"'
-        return response
 
 
 def _authenticate_iot_device(request):
@@ -2265,242 +1708,6 @@ class StaffDashboardView(APIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class ExaminationViewSet(viewsets.ModelViewSet):
-    queryset = Examination.objects.select_related("semester", "semester__program").all()
-    serializer_class = ExaminationSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(semester_id=user.student_profile.division.semester_id)
-        return qs
-
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot update an already published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot delete an already published examination."}
-            )
-        instance.delete()
-
-
-class ExamScheduleViewSet(viewsets.ModelViewSet):
-    queryset = ExamSchedule.objects.select_related(
-        "examination", "subject", "classroom", "laboratory"
-    ).all()
-    serializer_class = ExamScheduleSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(examination__status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(examination__semester_id=user.student_profile.division.semester_id)
-        exam_id = self.request.query_params.get("examination")
-        if exam_id:
-            qs = qs.filter(examination_id=exam_id)
-        return qs
-
-    def perform_create(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        examination = serializer.validated_data.get("examination")
-        if examination and examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot add schedules to a published examination."}
-            )
-        serializer.save()
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot update schedules belonging to a published examination."}
-            )
-        new_exam = serializer.validated_data.get("examination")
-        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot move a schedule to a published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot delete schedules belonging to a published examination."}
-            )
-        instance.delete()
-
-
-class TeacherAcademicAssignmentsView(APIView):
-    permission_classes = [IsAuthenticated, IsTeacherRole]
-
-    def get(self, request, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        teacher = getattr(request.user, "teacher_profile", None)
-        if not teacher:
-            return Response({"detail": "Teacher profile not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-        divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-        students = StudentProfile.objects.filter(
-            division__in=divisions, status=StudentProfile.Status.ACTIVE, user__is_active=True
-        ).select_related("user", "division")
-
-        return Response(
-            {
-                "subjects": [
-                    {
-                        "id": str(s.id),
-                        "code": s.code,
-                        "name": s.name,
-                        "program": s.program.code,
-                    }
-                    for s in subjects
-                ],
-                "divisions": [
-                    {
-                        "id": str(d.id),
-                        "name": d.name,
-                        "semester_id": str(d.semester_id),
-                        "semester_number": d.semester.number,
-                        "academic_year": d.semester.academic_year,
-                    }
-                    for d in divisions
-                ],
-                "students": [
-                    {
-                        "id": str(st.id),
-                        "student_code": st.student_code,
-                        "roll_number": st.roll_number,
-                        "name": st.user.get_full_name() or st.user.username,
-                        "division_id": str(st.division_id),
-                        "division_name": st.division.name,
-                    }
-                    for st in students
-                ],
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class StudentMarkViewSet(viewsets.ModelViewSet):
-    queryset = StudentMark.objects.select_related(
-        "exam_schedule", "exam_schedule__subject", "exam_schedule__examination",
-        "student", "student__user", "student__division",
-    ).all()
-    serializer_class = StudentMarkSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        from .services.academic_results_service import AcademicResultsService
-
-        qs = super().get_queryset()
-        user = self.request.user
-        if user.role == User.Role.STUDENT:
-            if not hasattr(user, "student_profile"):
-                return qs.none()
-            qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role != User.Role.STAFF:
-            return qs.none()
-
-        schedule_id = self.request.query_params.get("exam_schedule")
-        if schedule_id:
-            qs = qs.filter(exam_schedule_id=schedule_id)
-        status_param = self.request.query_params.get("status")
-        if status_param and user.role != User.Role.STUDENT:
-            qs = qs.filter(status=status_param.upper())
-        return qs
-
-    def create(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                student_id=request.data.get("student"),
-                marks_obtained=request.data.get("marks_obtained", 0),
-                is_absent=bool(request.data.get("is_absent", False)),
-                remarks=request.data.get("remarks", ""),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_201_CREATED)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        instance = self.get_object()
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=instance.exam_schedule_id,
-                student_id=instance.student_id,
-                marks_obtained=request.data.get("marks_obtained", instance.marks_obtained),
-                is_absent=bool(request.data.get("is_absent", instance.is_absent)),
-                remarks=request.data.get("remarks", instance.remarks),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["post"], url_path="publish")
-    def publish(self, request):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            count = AcademicResultsService.publish_marks(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                division_id=request.data.get("division"),
-            )
-            return Response({"published_count": count}, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["get"], url_path="audit-history")
-    def audit_history(self, request):
-        if request.user.role != User.Role.STAFF:
-            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
-        qs = MarksAuditLog.objects.select_related(
-            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).all()
-        return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
-
-
 class StudentResultsView(APIView):
     permission_classes = [IsAuthenticated, IsStudentRole]
 
@@ -2512,35 +1719,6 @@ class StudentResultsView(APIView):
             return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
         results = AcademicResultsService.get_student_published_results(student)
         return Response({"results": results}, status=status.HTTP_200_OK)
-
-
-class StudentMarksheetPDFView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, examination_id, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        if request.user.role == User.Role.STUDENT:
-            student = getattr(request.user, "student_profile", None)
-            if not student:
-                return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
-        elif request.user.role == User.Role.STAFF:
-            student_id = request.query_params.get("student")
-            student = StudentProfile.objects.filter(id=student_id).first() if student_id else None
-            if not student:
-                return Response({"detail": "Valid student query parameter is required."}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
-
-        try:
-            pdf_bytes = AcademicResultsService.generate_marksheet_pdf(student, examination_id)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-        response = HttpResponse(pdf_bytes, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="marksheet_{student.student_code}.pdf"'
-        return response
 
 
 def _authenticate_iot_device(request):
@@ -2694,242 +1872,6 @@ class TeacherDashboardView(APIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class ExaminationViewSet(viewsets.ModelViewSet):
-    queryset = Examination.objects.select_related("semester", "semester__program").all()
-    serializer_class = ExaminationSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(semester_id=user.student_profile.division.semester_id)
-        return qs
-
-    def perform_create(self, serializer):
-        serializer.save(created_by=self.request.user)
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot update an already published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"status": "Cannot delete an already published examination."}
-            )
-        instance.delete()
-
-
-class ExamScheduleViewSet(viewsets.ModelViewSet):
-    queryset = ExamSchedule.objects.select_related(
-        "examination", "subject", "classroom", "laboratory"
-    ).all()
-    serializer_class = ExamScheduleSerializer
-    permission_classes = [IsAuthenticated, IsStaffOrReadOnlyAcademic]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if hasattr(user, "role") and user.role == User.Role.STUDENT:
-            qs = qs.filter(examination__status=Examination.Status.PUBLISHED)
-            if hasattr(user, "student_profile") and user.student_profile.division_id:
-                qs = qs.filter(examination__semester_id=user.student_profile.division.semester_id)
-        exam_id = self.request.query_params.get("examination")
-        if exam_id:
-            qs = qs.filter(examination_id=exam_id)
-        return qs
-
-    def perform_create(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        examination = serializer.validated_data.get("examination")
-        if examination and examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot add schedules to a published examination."}
-            )
-        serializer.save()
-
-    def perform_update(self, serializer):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if serializer.instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot update schedules belonging to a published examination."}
-            )
-        new_exam = serializer.validated_data.get("examination")
-        if new_exam and new_exam.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot move a schedule to a published examination."}
-            )
-        serializer.save()
-
-    def perform_destroy(self, instance):
-        from rest_framework.exceptions import ValidationError as DRFValidationError
-
-        if instance.examination.status == Examination.Status.PUBLISHED:
-            raise DRFValidationError(
-                {"examination": "Cannot delete schedules belonging to a published examination."}
-            )
-        instance.delete()
-
-
-class TeacherAcademicAssignmentsView(APIView):
-    permission_classes = [IsAuthenticated, IsTeacherRole]
-
-    def get(self, request, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        teacher = getattr(request.user, "teacher_profile", None)
-        if not teacher:
-            return Response({"detail": "Teacher profile not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        subjects = AcademicResultsService.get_teacher_assigned_subjects(teacher)
-        divisions = AcademicResultsService.get_teacher_authorized_divisions(teacher)
-        students = StudentProfile.objects.filter(
-            division__in=divisions, status=StudentProfile.Status.ACTIVE, user__is_active=True
-        ).select_related("user", "division")
-
-        return Response(
-            {
-                "subjects": [
-                    {
-                        "id": str(s.id),
-                        "code": s.code,
-                        "name": s.name,
-                        "program": s.program.code,
-                    }
-                    for s in subjects
-                ],
-                "divisions": [
-                    {
-                        "id": str(d.id),
-                        "name": d.name,
-                        "semester_id": str(d.semester_id),
-                        "semester_number": d.semester.number,
-                        "academic_year": d.semester.academic_year,
-                    }
-                    for d in divisions
-                ],
-                "students": [
-                    {
-                        "id": str(st.id),
-                        "student_code": st.student_code,
-                        "roll_number": st.roll_number,
-                        "name": st.user.get_full_name() or st.user.username,
-                        "division_id": str(st.division_id),
-                        "division_name": st.division.name,
-                    }
-                    for st in students
-                ],
-            },
-            status=status.HTTP_200_OK,
-        )
-
-
-class StudentMarkViewSet(viewsets.ModelViewSet):
-    queryset = StudentMark.objects.select_related(
-        "exam_schedule", "exam_schedule__subject", "exam_schedule__examination",
-        "student", "student__user", "student__division",
-    ).all()
-    serializer_class = StudentMarkSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        from .services.academic_results_service import AcademicResultsService
-
-        qs = super().get_queryset()
-        user = self.request.user
-        if user.role == User.Role.STUDENT:
-            if not hasattr(user, "student_profile"):
-                return qs.none()
-            qs = qs.filter(student=user.student_profile, status=StudentMark.Status.PUBLISHED)
-        elif user.role != User.Role.STAFF:
-            return qs.none()
-
-        schedule_id = self.request.query_params.get("exam_schedule")
-        if schedule_id:
-            qs = qs.filter(exam_schedule_id=schedule_id)
-        status_param = self.request.query_params.get("status")
-        if status_param and user.role != User.Role.STUDENT:
-            qs = qs.filter(status=status_param.upper())
-        return qs
-
-    def create(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                student_id=request.data.get("student"),
-                marks_obtained=request.data.get("marks_obtained", 0),
-                is_absent=bool(request.data.get("is_absent", False)),
-                remarks=request.data.get("remarks", ""),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_201_CREATED)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, *args, **kwargs):
-        from .services.academic_results_service import AcademicResultsService
-
-        instance = self.get_object()
-        try:
-            mark = AcademicResultsService.enter_or_update_mark(
-                user=request.user,
-                exam_schedule_id=instance.exam_schedule_id,
-                student_id=instance.student_id,
-                marks_obtained=request.data.get("marks_obtained", instance.marks_obtained),
-                is_absent=bool(request.data.get("is_absent", instance.is_absent)),
-                remarks=request.data.get("remarks", instance.remarks),
-                reason=request.data.get("reason", ""),
-            )
-            return Response(StudentMarkSerializer(mark).data, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["post"], url_path="publish")
-    def publish(self, request):
-        from .services.academic_results_service import AcademicResultsService
-
-        try:
-            count = AcademicResultsService.publish_marks(
-                user=request.user,
-                exam_schedule_id=request.data.get("exam_schedule"),
-                division_id=request.data.get("division"),
-            )
-            return Response({"published_count": count}, status=status.HTTP_200_OK)
-        except DjangoPermissionDenied as e:
-            return Response({"detail": str(e)}, status=status.HTTP_403_FORBIDDEN)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    @action(detail=False, methods=["get"], url_path="audit-history")
-    def audit_history(self, request):
-        if request.user.role != User.Role.STAFF:
-            return Response({"detail": "Only staff can access marks audit history."}, status=status.HTTP_403_FORBIDDEN)
-        qs = MarksAuditLog.objects.select_related(
-            "changed_by", "student_mark__student", "student_mark__exam_schedule__subject"
-        ).all()
-        return Response(MarksAuditLogSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
-
-
 class StudentResultsView(APIView):
     permission_classes = [IsAuthenticated, IsStudentRole]
 
@@ -2941,35 +1883,6 @@ class StudentResultsView(APIView):
             return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
         results = AcademicResultsService.get_student_published_results(student)
         return Response({"results": results}, status=status.HTTP_200_OK)
-
-
-class StudentMarksheetPDFView(APIView):
-    permission_classes = [IsAuthenticated]
-
-    def get(self, request, examination_id, *args, **kwargs):
-        from accounts.models import StudentProfile
-        from .services.academic_results_service import AcademicResultsService
-
-        if request.user.role == User.Role.STUDENT:
-            student = getattr(request.user, "student_profile", None)
-            if not student:
-                return Response({"detail": "Student profile not found."}, status=status.HTTP_404_NOT_FOUND)
-        elif request.user.role == User.Role.STAFF:
-            student_id = request.query_params.get("student")
-            student = StudentProfile.objects.filter(id=student_id).first() if student_id else None
-            if not student:
-                return Response({"detail": "Valid student query parameter is required."}, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
-
-        try:
-            pdf_bytes = AcademicResultsService.generate_marksheet_pdf(student, examination_id)
-        except (ValidationError, DjangoValidationError) as e:
-            return Response({"detail": str(e)}, status=status.HTTP_404_NOT_FOUND)
-
-        response = HttpResponse(pdf_bytes, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="marksheet_{student.student_code}.pdf"'
-        return response
 
 
 def _authenticate_iot_device(request):

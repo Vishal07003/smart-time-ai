@@ -5,7 +5,6 @@ from .views import (
     ClassroomViewSet,
     ConstraintGenerateTimetableView,
     ConstraintParseAndValidateView,
-    DepartmentViewSet,
     DivisionViewSet,
     ExaminationViewSet,
     ExamScheduleViewSet,
@@ -41,7 +40,6 @@ from .views import (
 app_name = "academics"
 
 router = DefaultRouter()
-router.register("departments", DepartmentViewSet, basename="department")
 router.register("programs", ProgramViewSet, basename="program")
 router.register("semesters", SemesterViewSet, basename="semester")
 router.register("divisions", DivisionViewSet, basename="division")
