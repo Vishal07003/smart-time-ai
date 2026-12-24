@@ -1,0 +1,183 @@
+{% extends "staff/base.html" %}
+
+{% block title %}Profile &amp; College Settings | SMART-TIME AI{% endblock %}
+{% block header_title %}Profile &amp; College Settings{% endblock %}
+
+{% block content %}
+<div class="space-y-6 w-full">
+    <div>
+        <h1 class="text-xl font-bold text-slate-900 tracking-tight">Profile &amp; College Settings</h1>
+        <p class="text-xs text-slate-500 mt-0.5">Manage your personal account details and centralized institution information used in official marksheets and reports.</p>
+    </div>
+
+    <!-- Section 1: Staff Profile -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100">
+            <h2 class="text-sm font-bold text-slate-900">My Profile</h2>
+            <p class="text-[11px] text-slate-500 mt-0.5">Personal information, contact details, and profile photo.</p>
+        </div>
+        <form method="post" enctype="multipart/form-data" class="p-5 space-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="section" value="staff">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">First Name</label>
+                    {{ profile_form.first_name }}
+                    {% for e in profile_form.first_name.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+                    {{ profile_form.last_name }}
+                    {% for e in profile_form.last_name.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+                    {{ profile_form.username }}
+                    {% for e in profile_form.username.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Email</label>
+                    {{ profile_form.email }}
+                    {% for e in profile_form.email.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+                    {{ profile_form.phone }}
+                    {% for e in profile_form.phone.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Designation</label>
+                    {{ profile_form.designation }}
+                    {% for e in profile_form.designation.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div class="md:col-span-2 flex items-center gap-4">
+                    <div class="h-14 w-14 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center overflow-hidden shrink-0">
+                        {% if request.user.profile_photo %}
+                            <img src="{{ request.user.profile_photo.url }}" alt="Profile photo" class="w-full h-full object-cover">
+                        {% else %}
+                            <span class="text-sm font-bold text-indigo-700">{{ request.user.username|slice:":2"|upper }}</span>
+                        {% endif %}
+                    </div>
+                    <div class="flex-1">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Profile Photo (PNG, JPG, WEBP — max 2 MB)</label>
+                        {{ profile_form.profile_photo }}
+                        {% for e in profile_form.profile_photo.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-end pt-2">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Save Profile</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Section 2: Change Password -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100">
+            <h2 class="text-sm font-bold text-slate-900">Change Password</h2>
+            <p class="text-[11px] text-slate-500 mt-0.5">Update your account password securely.</p>
+        </div>
+        <form method="post" class="p-5 space-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="section" value="password">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Current Password</label>
+                    <input type="password" name="old_password" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                    {% for e in password_form.old_password.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
+                    <input type="password" name="new_password1" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                    {% for e in password_form.new_password1.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password</label>
+                    <input type="password" name="new_password2" required class="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white">
+                    {% for e in password_form.new_password2.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                </div>
+            </div>
+            <div class="flex justify-end pt-2">
+                <button type="submit" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold transition">Update Password</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Section 3: College Profile -->
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100">
+            <h2 class="text-sm font-bold text-slate-900">College Profile</h2>
+            <p class="text-[11px] text-slate-500 mt-0.5">Centralized institution information automatically used on official marksheet PDFs and reports.</p>
+        </div>
+        <form method="post" enctype="multipart/form-data" class="p-5 space-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="section" value="college">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Official College Name</label>
+                    {{ college_form.official_name }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">University Name</label>
+                    {{ college_form.university_name }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">College Code</label>
+                    {{ college_form.college_code }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Principal / Director Name</label>
+                    {{ college_form.principal_name }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Contact Number</label>
+                    {{ college_form.contact_number }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Official Email</label>
+                    {{ college_form.official_email }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Website</label>
+                    {{ college_form.website }}
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Accreditation Details (optional)</label>
+                    {{ college_form.accreditation_details }}
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Full Address</label>
+                    {{ college_form.address }}
+                </div>
+                <div class="md:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Marksheet Footer Text</label>
+                    {{ college_form.marksheet_footer }}
+                </div>
+                <div class="flex items-center gap-3">
+                    {% if college.logo %}
+                        <img src="{{ college.logo.url }}" alt="College logo" class="h-12 w-12 object-contain rounded-lg border border-slate-200 p-1">
+                    {% endif %}
+                    <div class="flex-1">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">College Logo</label>
+                        {{ college_form.logo }}
+                        {% for e in college_form.logo.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                    </div>
+                </div>
+                <div class="flex items-center gap-3">
+                    {% if college.seal_signature %}
+                        <img src="{{ college.seal_signature.url }}" alt="Seal / Signature" class="h-12 w-12 object-contain rounded-lg border border-slate-200 p-1">
+                    {% endif %}
+                    <div class="flex-1">
+                        <label class="block text-xs font-semibold text-slate-700 mb-1">Official Seal / Signature (optional)</label>
+                        {{ college_form.seal_signature }}
+                        {% for e in college_form.seal_signature.errors %}<p class="text-[11px] text-red-600 mt-1">{{ e }}</p>{% endfor %}
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-end pt-2">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Save College Profile</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
