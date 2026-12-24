@@ -4,6 +4,68 @@
 
 {% block content %}
 <div class="space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h1 class="text-lg font-bold text-slate-900">Academic Monitoring</h1>
+            <p class="text-xs text-slate-500 mt-0.5">Review examinations, student marks, results status, and audit history.</p>
+        </div>
+        <a href="{% url 'staff:marks_manage' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+            Manage Marks
+        </a>
+    </div>
+
+    <form method="get" class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <select name="program" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Programs</option>
+            {% for p in programs %}
+            <option value="{{ p.id }}" {% if program_filter == p.id|stringformat:"s" %}selected{% endif %}>{{ p.name }}</option>
+            {% endfor %}
+        </select>
+        <select name="semester" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Semesters</option>
+            {% for sem in semesters %}
+            <option value="{{ sem.id }}" {% if semester_filter == sem.id|stringformat:"s" %}selected{% endif %}>{{ sem.program.code }} Sem {{ sem.number }}</option>
+            {% endfor %}
+        </select>
+        <select name="division" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Divisions</option>
+            {% for d in divisions %}
+            <option value="{{ d.id }}" {% if division_filter == d.id|stringformat:"s" %}selected{% endif %}>Sem {{ d.semester.number }} - {{ d.name }}</option>
+            {% endfor %}
+        </select>
+        <select name="subject" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Subjects</option>
+            {% for s in subjects %}
+            <option value="{{ s.id }}" {% if subject_filter == s.id|stringformat:"s" %}selected{% endif %}>{{ s.code }} — {{ s.name }}</option>
+            {% endfor %}
+        </select>
+        <select name="status" class="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white">
+            <option value="">All Statuses</option>
+            {% for val, label in status_choices %}
+            <option value="{{ val }}" {% if status_filter == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+        <div class="flex items-center gap-2">
+            <button type="submit" class="flex-1 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">Filter</button>
+            <a href="{% url 'staff:academic_monitoring' %}" class="px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">Clear</a>
+        </div>
+    </form>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
+            <p class="text-[11px] font-semibold uppercase text-slate-500">Passed</p>
+            <p class="text-2xl font-bold text-emerald-700 mt-1">{{ pass_count }}</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
+            <p class="text-[11px] font-semibold uppercase text-slate-500">Failed</p>
+            <p class="text-2xl font-bold text-red-600 mt-1">{{ fail_count }}</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
+            <p class="text-[11px] font-semibold uppercase text-slate-500">Absent</p>
+            <p class="text-2xl font-bold text-amber-700 mt-1">{{ absent_count }}</p>
+        </div>
+    </div>
+
     <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
         <h3 class="text-sm font-bold text-slate-900 mb-3">Examinations</h3>
         <div class="overflow-x-auto">
@@ -46,6 +108,7 @@
                         <th class="py-2 pr-4">Marks</th>
                         <th class="py-2 pr-4">Status</th>
                         <th class="py-2 pr-4">Entered By</th>
+                        <th class="py-2 text-right">Action</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -57,17 +120,34 @@
                         <td class="py-2 pr-4 font-semibold">{% if m.is_absent %}AB{% else %}{{ m.marks_obtained }}/{{ m.exam_schedule.max_marks }}{% endif %} ({{ m.grade }})</td>
                         <td class="py-2 pr-4"><span class="px-2 py-0.5 rounded-full {% if m.status == 'PUBLISHED' %}bg-emerald-50 text-emerald-700{% else %}bg-amber-50 text-amber-700{% endif %} font-semibold">{{ m.status }}</span></td>
                         <td class="py-2 pr-4">{{ m.entered_by.username|default:"—" }}</td>
+                        <td class="py-2 text-right">
+                            <button type="button"
+                                class="text-indigo-600 hover:text-indigo-800 font-semibold hover:underline"
+                                data-mark-breakdown
+                                data-student="{{ m.student.student_code }} — {{ m.student.user.get_full_name|default:m.student.user.username }}"
+                                data-division="Sem {{ m.student.division.semester.number }} - {{ m.student.division.name }}"
+                                data-exam="{{ m.exam_schedule.examination.name }}"
+                                data-subject="{{ m.exam_schedule.subject.code }} — {{ m.exam_schedule.subject.name }}"
+                                data-marks="{% if m.is_absent %}AB (Absent){% else %}{{ m.marks_obtained }} / {{ m.exam_schedule.max_marks }}{% endif %}"
+                                data-grade="{{ m.grade }}"
+                                data-result="{% if m.is_absent %}Absent{% elif m.is_pass %}Pass{% else %}Fail{% endif %}"
+                                data-status="{{ m.status }}"
+                                data-entered-by="{{ m.entered_by.username|default:'—' }}"
+                                data-published-by="{{ m.published_by.username|default:'—' }}">
+                                View Breakdown
+                            </button>
+                        </td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="6" class="py-4 text-slate-400">No marks recorded yet.</td></tr>
+                    <tr><td colspan="7" class="py-4 text-slate-400">No marks recorded yet.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
     </div>
 
-    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
-        <h3 class="text-sm font-bold text-slate-900 mb-3">Teacher-wise Marks &amp; Publication History</h3>
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs space-y-4">
+        <h3 class="text-sm font-bold text-slate-900">Marks &amp; Publication Audit History</h3>
         <div class="overflow-x-auto">
             <table class="w-full text-xs text-left">
                 <thead class="text-slate-500 border-b border-slate-200">
@@ -96,6 +176,49 @@
                 </tbody>
             </table>
         </div>
+        {% if audit_logs.paginator.num_pages > 1 %}
+        <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs text-slate-600">
+            <span>Page {{ audit_logs.number }} of {{ audit_logs.paginator.num_pages }}</span>
+            <div class="flex items-center gap-2">
+                {% if audit_logs.has_previous %}
+                <a href="?audit_page={{ audit_logs.previous_page_number }}&program={{ program_filter }}&semester={{ semester_filter }}&division={{ division_filter }}&subject={{ subject_filter }}&status={{ status_filter }}" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold transition">Previous</a>
+                {% else %}
+                <span class="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 font-semibold">Previous</span>
+                {% endif %}
+                {% if audit_logs.has_next %}
+                <a href="?audit_page={{ audit_logs.next_page_number }}&program={{ program_filter }}&semester={{ semester_filter }}&division={{ division_filter }}&subject={{ subject_filter }}&status={{ status_filter }}" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold transition">Next</a>
+                {% else %}
+                <span class="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-400 font-semibold">Next</span>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
     </div>
 </div>
+<script>
+(function() {
+    function esc(s) {
+        return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    document.querySelectorAll('[data-mark-breakdown]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            if (!window.openGlobalDrawer) return;
+            var d = btn.dataset;
+            window.openGlobalDrawer({
+                title: d.student,
+                subtitle: d.division + ' • ' + d.exam,
+                bodyHtml: '<div class="space-y-2">'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Subject</span><span class="font-semibold text-slate-900 text-right">' + esc(d.subject) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Marks</span><span class="font-bold text-slate-900">' + esc(d.marks) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Grade</span><span class="font-bold text-indigo-700">' + esc(d.grade) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Result</span><span class="font-semibold">' + esc(d.result) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Status</span><span class="font-semibold">' + esc(d.status) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2 border-b border-slate-100"><span>Entered By</span><span class="text-slate-700">' + esc(d.enteredBy) + '</span></div>'
+                    + '<div class="flex items-center justify-between py-2"><span>Published By</span><span class="text-slate-700">' + esc(d.publishedBy) + '</span></div>'
+                    + '</div>'
+            });
+        });
+    });
+})();
+</script>
 {% endblock %}
