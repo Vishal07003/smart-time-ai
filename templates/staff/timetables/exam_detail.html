@@ -1,0 +1,337 @@
+{% extends "staff/base.html" %}
+
+{% block title %}{{ exam.name }} | Exam Timetable | SMART-TIME AI{% endblock %}
+{% block header_title %}{{ exam.name }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6 w-full">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <div class="flex items-center gap-2.5">
+                <h1 class="text-lg font-bold text-slate-900">{{ exam.name }}</h1>
+                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold {% if exam.status == 'PUBLISHED' %}bg-emerald-100 text-emerald-700{% else %}bg-amber-100 text-amber-800{% endif %}">
+                    {{ exam.status }}
+                </span>
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">
+                {{ exam.semester }} • {{ exam.get_exam_type_display }} • {{ exam.academic_year }} • {{ exam.start_date }} to {{ exam.end_date }}
+            </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+            <a href="{{ back_url }}" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition">Back</a>
+            {% if exam.status == 'DRAFT' %}
+            <button type="button" onclick="openEditExamModal()" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition">Edit Exam</button>
+            <button type="button" onclick="openAddSessionModal()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">+ Add Session</button>
+            <form method="post" action="{% url 'staff:exam_toggle_status' id=exam.id %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="publish">
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">Publish</button>
+            </form>
+            {% else %}
+            <form method="post" action="{% url 'staff:exam_toggle_status' id=exam.id %}">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="withdraw">
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition">Withdraw to Draft</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if conflicts %}
+    <div class="rounded-2xl bg-red-50 border border-red-200 p-4 text-xs text-red-700 space-y-1">
+        <p class="font-bold">Detected Schedule Conflicts</p>
+        {% for c in conflicts %}
+        <p>• {{ c }}</p>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="rounded-2xl bg-white border border-slate-200/70 shadow-xs overflow-x-auto">
+        <table class="w-full text-left text-xs">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] font-bold">
+                <tr>
+                    <th class="px-4 py-3">Date</th>
+                    <th class="px-4 py-3">Time</th>
+                    <th class="px-4 py-3">Subject</th>
+                    <th class="px-4 py-3">Room / Lab</th>
+                    <th class="px-4 py-3">Marks</th>
+                    <th class="px-4 py-3 text-right">Actions</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                {% for s in schedules %}
+                <tr class="hover:bg-slate-50/70">
+                    <td class="px-4 py-3 font-medium text-slate-900">{{ s.exam_date }}</td>
+                    <td class="px-4 py-3 text-slate-600">{{ s.start_time|time:"h:i A" }} – {{ s.end_time|time:"h:i A" }}</td>
+                    <td class="px-4 py-3 font-semibold text-slate-900">{{ s.subject.code }} — {{ s.subject.name }}</td>
+                    <td class="px-4 py-3 text-slate-600">{{ s.classroom|default:s.laboratory|default:"—" }}</td>
+                    <td class="px-4 py-3 text-slate-600">{{ s.passing_marks }} / {{ s.max_marks }}</td>
+                    <td class="px-4 py-3 text-right">
+                        {% if exam.status == 'DRAFT' %}
+                        <div class="inline-flex items-center gap-2">
+                            <button type="button"
+                                    onclick="openEditSessionModal(this)"
+                                    data-id="{{ s.id }}"
+                                    data-subject="{{ s.subject_id }}"
+                                    data-date="{{ s.exam_date|date:'Y-m-d' }}"
+                                    data-start="{{ s.start_time|time:'h:i A' }}"
+                                    data-end="{{ s.end_time|time:'h:i A' }}"
+                                    data-classroom="{{ s.classroom_id|default:'' }}"
+                                    data-laboratory="{{ s.laboratory_id|default:'' }}"
+                                    data-max="{{ s.max_marks }}"
+                                    data-pass="{{ s.passing_marks }}"
+                                    class="text-indigo-600 font-semibold hover:underline">Edit</button>
+                            <form id="delete-schedule-{{ s.id }}" method="post" action="{% url 'staff:exam_schedule_delete' exam_id=exam.id schedule_id=s.id %}" class="inline">
+                                {% csrf_token %}
+                                <button type="button"
+                                        onclick="openGlobalConfirmModal('delete-schedule-{{ s.id }}', 'Delete Exam Session?', 'Are you sure you want to delete the exam session for {{ s.subject.code }}?', 'Delete', 'bg-rose-600 hover:bg-rose-700')"
+                                        title="Delete session"
+                                        aria-label="Delete session"
+                                        class="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition">
+                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>
+                                    </svg>
+                                </button>
+                            </form>
+                        </div>
+                        {% else %}
+                        <span class="text-slate-400">Locked</span>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="6" class="px-4 py-8 text-center text-slate-400">No exam sessions scheduled yet.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{% if exam.status == 'DRAFT' and schedule_form %}
+<!-- Centered Add Exam Session Modal -->
+<div id="addSessionModal"
+     class="{% if not show_schedule_modal %}hidden{% endif %} fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
+     onclick="if (event.target === this) closeAddSessionModal()">
+    <div class="w-full max-w-[560px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+         role="dialog" aria-modal="true" aria-labelledby="addSessionModalTitle">
+        <!-- Fixed Header -->
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <div>
+                <h2 id="addSessionModalTitle" class="text-sm font-bold text-slate-900">Add Exam Session</h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">{{ exam.name }} • {{ exam.start_date }} to {{ exam.end_date }}</p>
+            </div>
+            <button type="button" onclick="closeAddSessionModal()" aria-label="Close"
+                    class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+
+        <!-- Scrollable Form Body -->
+        <form id="addSessionForm" method="post" action="{% url 'staff:exam_detail' id=exam.id %}" class="flex flex-col flex-1 min-h-0">
+            {% csrf_token %}
+            <input type="hidden" id="sessionFormAction" name="action" value="">
+            <input type="hidden" id="sessionFormId" name="schedule_id" value="">
+            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                {% if schedule_form.non_field_errors %}
+                <div class="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 space-y-1">
+                    {% for err in schedule_form.non_field_errors %}<p>{{ err }}</p>{% endfor %}
+                </div>
+                {% endif %}
+
+                <div>
+                    <label for="{{ schedule_form.subject.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Subject</label>
+                    {{ schedule_form.subject }}
+                    {% for err in schedule_form.subject.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div>
+                    <label for="{{ schedule_form.exam_date.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Exam Date</label>
+                    {{ schedule_form.exam_date }}
+                    {% for err in schedule_form.exam_date.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                        <label for="{{ schedule_form.start_time.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Start Time</label>
+                        {{ schedule_form.start_time }}
+                        {% for err in schedule_form.start_time.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                    <div>
+                        <label for="{{ schedule_form.end_time.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">End Time</label>
+                        {{ schedule_form.end_time }}
+                        {% for err in schedule_form.end_time.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                        <label for="{{ schedule_form.classroom.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Classroom (or Lab below)</label>
+                        {{ schedule_form.classroom }}
+                        {% for err in schedule_form.classroom.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                    <div>
+                        <label for="{{ schedule_form.laboratory.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Laboratory (or Classroom)</label>
+                        {{ schedule_form.laboratory }}
+                        {% for err in schedule_form.laboratory.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                        <label for="{{ schedule_form.max_marks.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Maximum Marks</label>
+                        {{ schedule_form.max_marks }}
+                        {% for err in schedule_form.max_marks.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                    <div>
+                        <label for="{{ schedule_form.passing_marks.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Passing Marks</label>
+                        {{ schedule_form.passing_marks }}
+                        {% for err in schedule_form.passing_marks.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Fixed Footer -->
+            <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2.5 shrink-0">
+                <button type="button" onclick="closeAddSessionModal()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Save Session</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if exam.status == 'DRAFT' and exam_form %}
+<!-- Centered Edit Examination Modal -->
+<div id="editExamModal"
+     class="{% if not show_edit_exam_modal %}hidden{% endif %} fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-[1px]"
+     onclick="if (event.target === this) closeEditExamModal()">
+    <div class="w-full max-w-[560px] max-h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+         role="dialog" aria-modal="true" aria-labelledby="editExamModalTitle">
+        <!-- Fixed Header -->
+        <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <div>
+                <h2 id="editExamModalTitle" class="text-sm font-bold text-slate-900">Edit Examination</h2>
+                <p class="text-[11px] text-slate-500 mt-0.5">Update examination details and date window</p>
+            </div>
+            <button type="button" onclick="closeEditExamModal()" aria-label="Close"
+                    class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+        </div>
+
+        <!-- Scrollable Form Body -->
+        <form id="editExamForm" method="post" action="{% url 'staff:exam_detail' id=exam.id %}" class="flex flex-col flex-1 min-h-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="edit_exam">
+            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+                {% if exam_form.non_field_errors %}
+                <div class="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 space-y-1">
+                    {% for err in exam_form.non_field_errors %}<p>{{ err }}</p>{% endfor %}
+                </div>
+                {% endif %}
+
+                <div>
+                    <label for="{{ exam_form.name.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Examination Name</label>
+                    {{ exam_form.name }}
+                    {% for err in exam_form.name.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                        <label for="{{ exam_form.exam_type.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Exam Type</label>
+                        {{ exam_form.exam_type }}
+                        {% for err in exam_form.exam_type.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                    <div>
+                        <label for="{{ exam_form.academic_year.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Academic Year</label>
+                        {{ exam_form.academic_year }}
+                        {% for err in exam_form.academic_year.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                </div>
+
+                <div>
+                    <label for="{{ exam_form.semester.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Semester</label>
+                    {{ exam_form.semester }}
+                    {% for err in exam_form.semester.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                        <label for="{{ exam_form.start_date.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">Start Date</label>
+                        {{ exam_form.start_date }}
+                        {% for err in exam_form.start_date.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                    <div>
+                        <label for="{{ exam_form.end_date.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">End Date</label>
+                        {{ exam_form.end_date }}
+                        {% for err in exam_form.end_date.errors %}<p class="text-[11px] text-red-600 mt-1">{{ err }}</p>{% endfor %}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Fixed Footer -->
+            <div class="px-5 py-3.5 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-2.5 shrink-0">
+                <button type="button" onclick="closeEditExamModal()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Save Examination</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<script>
+function openAddSessionModal() {
+    const modal = document.getElementById('addSessionModal');
+    const title = document.getElementById('addSessionModalTitle');
+    const form = document.getElementById('addSessionForm');
+    if (title) title.textContent = 'Add Exam Session';
+    document.getElementById('sessionFormAction').value = '';
+    document.getElementById('sessionFormId').value = '';
+    if (form) form.reset();
+    if (modal) modal.classList.remove('hidden');
+}
+function openEditSessionModal(btn) {
+    const modal = document.getElementById('addSessionModal');
+    const title = document.getElementById('addSessionModalTitle');
+    if (title) title.textContent = 'Edit Exam Session';
+    document.getElementById('sessionFormAction').value = 'edit_schedule';
+    document.getElementById('sessionFormId').value = btn.dataset.id || '';
+    const form = document.getElementById('addSessionForm');
+    if (form) {
+        const setVal = (name, val) => {
+            const el = form.querySelector(`[name="${name}"]`);
+            if (el) el.value = val || '';
+        };
+        setVal('subject', btn.dataset.subject);
+        setVal('exam_date', btn.dataset.date);
+        setVal('start_time', btn.dataset.start);
+        setVal('end_time', btn.dataset.end);
+        setVal('classroom', btn.dataset.classroom);
+        setVal('laboratory', btn.dataset.laboratory);
+        setVal('max_marks', btn.dataset.max);
+        setVal('passing_marks', btn.dataset.pass);
+    }
+    if (modal) modal.classList.remove('hidden');
+}
+function closeAddSessionModal() {
+    const modal = document.getElementById('addSessionModal');
+    if (modal) modal.classList.add('hidden');
+}
+function openEditExamModal() {
+    const modal = document.getElementById('editExamModal');
+    if (modal) modal.classList.remove('hidden');
+}
+function closeEditExamModal() {
+    const modal = document.getElementById('editExamModal');
+    if (modal) modal.classList.add('hidden');
+}
+document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+        closeAddSessionModal();
+        closeEditExamModal();
+    }
+});
+</script>
+{% endif %}
+{% endblock %}
