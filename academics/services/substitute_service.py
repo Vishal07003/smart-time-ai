@@ -145,7 +145,7 @@ class SubstituteSuggestionService:
     ) -> List[Dict[str, Any]]:
         """
         Finds all active, qualified, available substitute teacher candidates without clashes for a given slot,
-        ranked by subject assignment priority, department match, and current workload.
+        ranked by subject assignment priority and current workload.
         """
         # 1. Qualified teachers for the subject
         qualified_ts = TeacherSubject.objects.filter(
@@ -154,7 +154,6 @@ class SubstituteSuggestionService:
 
         candidates: List[Dict[str, Any]] = []
         seen_teacher_ids: Set[str] = set()
-        subject_dept_id = slot.subject.program.department_id if (slot.subject and slot.subject.program_id) else None
 
         for ts in qualified_ts:
             teacher = ts.teacher
@@ -233,7 +232,6 @@ class SubstituteSuggestionService:
                 substitute_teacher=teacher,
             ).count()
             current_load = published_load + active_sub_load
-            same_department = bool(subject_dept_id and teacher.department_id == subject_dept_id)
 
             seen_teacher_ids.add(teacher_id_str)
             candidates.append(
@@ -245,16 +243,14 @@ class SubstituteSuggestionService:
                     "available": True,
                     "has_clash": False,
                     "priority": ts.priority,
-                    "same_department": same_department,
                     "current_load": current_load,
                 }
             )
 
-        # Rank: lowest TeacherSubject priority first, same department first, lowest current workload, then employee_code
+        # Rank: lowest TeacherSubject priority first, lowest current workload, then employee_code
         candidates.sort(
             key=lambda c: (
                 c["priority"],
-                0 if c["same_department"] else 1,
                 c["current_load"],
                 c["employee_code"],
             )
