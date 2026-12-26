@@ -16,7 +16,6 @@ import json
 
 from academics.models import (
     Classroom,
-    Department,
     Division,
     Examination,
     ExamSchedule,
@@ -46,7 +45,6 @@ from academics.services.timetable_solver import SolverConfig, TimetableSolver
 from accounts.models import StudentProfile, TeacherProfile, User
 from .forms import (
     ClassroomForm,
-    DepartmentForm,
     DivisionForm,
     LaboratoryForm,
     ProgramForm,
@@ -194,7 +192,7 @@ class TeacherListView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         queryset = (
-            TeacherProfile.objects.select_related("user", "department")
+            TeacherProfile.objects.select_related("user")
             .prefetch_related("teacher_subjects__subject")
             .order_by("-created_at")
         )
@@ -210,11 +208,6 @@ class TeacherListView(StaffRequiredMixin, View):
                 | Q(user__phone__icontains=q)
                 | Q(employee_code__icontains=q)
             )
-
-        # Department filter
-        dept_id = request.GET.get("department", "").strip()
-        if dept_id:
-            queryset = queryset.filter(department_id=dept_id)
 
         # Status filter
         status = request.GET.get("status", "").strip().upper()
@@ -246,38 +239,22 @@ class TeacherListView(StaffRequiredMixin, View):
             query_params.pop("page")
         preserved_querystring = query_params.urlencode()
 
-        departments = Department.objects.all().order_by("name")
         all_filtered_teachers = list(queryset)
-        dept_map = {}
-        unassigned_teachers = []
-        for t in all_filtered_teachers:
-            if t.department_id:
-                d_key = str(t.department_id)
-                if d_key not in dept_map:
-                    dept_map[d_key] = {
-                        "id": d_key,
-                        "name": t.department.name,
-                        "code": t.department.code,
-                        "teachers": [],
-                    }
-                dept_map[d_key]["teachers"].append(t)
-            else:
-                unassigned_teachers.append(t)
-
-        department_groups = sorted(dept_map.values(), key=lambda g: g["name"].lower())
-        if unassigned_teachers:
-            department_groups.append(
+        department_groups = (
+            [
                 {
-                    "id": "unassigned",
-                    "name": "Unassigned Department",
+                    "id": "all",
+                    "name": "All Faculty",
                     "code": "—",
-                    "teachers": unassigned_teachers,
+                    "teachers": all_filtered_teachers,
+                    "total_count": len(all_filtered_teachers),
+                    "active_count": sum(1 for t in all_filtered_teachers if t.status == TeacherProfile.Status.ACTIVE),
+                    "inactive_count": sum(1 for t in all_filtered_teachers if t.status != TeacherProfile.Status.ACTIVE),
                 }
-            )
-        for grp in department_groups:
-            grp["total_count"] = len(grp["teachers"])
-            grp["active_count"] = sum(1 for t in grp["teachers"] if t.status == TeacherProfile.Status.ACTIVE)
-            grp["inactive_count"] = grp["total_count"] - grp["active_count"]
+            ]
+            if all_filtered_teachers
+            else []
+        )
 
         designations = (
             TeacherProfile.objects.exclude(designation="")
@@ -291,10 +268,8 @@ class TeacherListView(StaffRequiredMixin, View):
             "page_obj": page_obj,
             "paginator": paginator,
             "q": q,
-            "current_department": dept_id,
             "current_status": status,
             "current_designation": designation,
-            "departments": departments,
             "department_groups": department_groups,
             "designations": designations,
             "status_choices": TeacherProfile.Status.choices,
@@ -309,8 +284,7 @@ class TeacherListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -346,19 +320,14 @@ class TeacherListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -405,7 +374,6 @@ def _teacher_form_context():
         .distinct()
     )
     return {
-        "departments": Department.objects.all().order_by("name"),
         "designations": sorted(set(default_designations) | set(existing_designations)),
     }
 
@@ -467,7 +435,7 @@ class TeacherEditView(StaffRequiredMixin, View):
 
     def get(self, request, id, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=id
+            TeacherProfile.objects.select_related("user"), id=id
         )
         form = TeacherEditForm(teacher=teacher)
         return render(
@@ -481,7 +449,7 @@ class TeacherEditView(StaffRequiredMixin, View):
         from django.db import transaction
 
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=id
+            TeacherProfile.objects.select_related("user"), id=id
         )
         form = TeacherEditForm(teacher=teacher, data=request.POST)
         raw_assignments = request.POST.get("assignments_json")
@@ -554,7 +522,7 @@ class TeacherDetailView(StaffRequiredMixin, View):
 
     def get(self, request, id, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=id
+            TeacherProfile.objects.select_related("user"), id=id
         )
         assigned_subjects = (
             TeacherSubject.objects.filter(teacher=teacher)
@@ -582,8 +550,7 @@ class TeacherDetailView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -619,19 +586,14 @@ class TeacherDetailView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -790,8 +752,7 @@ class StudentListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -827,19 +788,14 @@ class StudentListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -981,8 +937,7 @@ class StudentDetailView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -1018,19 +973,14 @@ class StudentDetailView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -1100,171 +1050,6 @@ class StudentToggleStatusView(StaffRequiredMixin, View):
 # ACADEMIC MANAGEMENT VIEWS (Department -> Program -> Semester -> Division)
 # ==============================================================================
 
-class AcademicDepartmentListView(StaffRequiredMixin, View):
-    """
-    Lists all Academic Departments with search, statistics, and program counts.
-    """
-
-    template_name = "staff/academic/departments/list.html"
-
-    def get(self, request, *args, **kwargs):
-        queryset = Department.objects.prefetch_related("programs", "teachers").order_by("name")
-
-        q = request.GET.get("q", "").strip()
-        if q:
-            queryset = queryset.filter(
-                Q(name__icontains=q)
-                | Q(code__icontains=q)
-            )
-
-        total_departments_count = Department.objects.count()
-
-        paginator = Paginator(queryset, 20)
-        page_number = request.GET.get("page", 1)
-        page_obj = paginator.get_page(page_number)
-
-        query_params = request.GET.copy()
-        if "page" in query_params:
-            query_params.pop("page")
-        preserved_querystring = query_params.urlencode()
-
-        context = {
-            "departments": page_obj,
-            "page_obj": page_obj,
-            "paginator": paginator,
-            "q": q,
-            "total_departments_count": total_departments_count,
-            "preserved_querystring": preserved_querystring,
-        }
-        from django.utils.http import url_has_allowed_host_and_scheme
-        next_url = request.GET.get("next", "").strip()
-        if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
-            context["back_url"] = next_url
-        else:
-            context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
-        sem_subjects_map = {}
-        for sem_obj in Semester.objects.prefetch_related("subjects").all():
-            sem_subjects_map[str(sem_obj.id)] = [
-                {
-                    "id": str(subj.id),
-                    "code": subj.code,
-                    "name": subj.name,
-                    "subject_type": subj.type,
-                    "weekly_lectures": subj.weekly_lectures,
-                    "weekly_practicals": subj.weekly_practicals,
-                    "duration_minutes": subj.duration_minutes,
-                    "practical_duration_minutes": subj.practical_duration_minutes or 120,
-                }
-                for subj in sem_obj.subjects.all().order_by("code")
-            ]
-        prog_subjects_map = {}
-        for subj in Subject.objects.all().order_by("code"):
-            prog_subjects_map.setdefault(str(subj.program_id), []).append({
-                "id": str(subj.id),
-                "code": subj.code,
-                "name": subj.name,
-            })
-        teachers_list = [
-            {"id": str(t.id), "name": t.user.get_full_name() or t.user.username, "code": t.employee_code}
-            for t in TeacherProfile.objects.select_related("user").filter(status=TeacherProfile.Status.ACTIVE).order_by("user__first_name", "user__last_name")
-        ]
-        ts_map = {}
-        sem_ts_map = {}
-        for ts in TeacherSubject.objects.filter(division__isnull=False).select_related("division", "subject", "teacher"):
-            key = f"{ts.division_id}|{ts.academic_year or ''}"
-            ts_map.setdefault(key, {})[str(ts.subject_id)] = str(ts.teacher_id)
-            if ts.division.semester_id:
-                sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
-
-        context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
-            "programs": [
-                {
-                    "id": str(p.id),
-                    "name": p.name,
-                    "code": p.code,
-                    "department_id": str(p.department_id),
-                    "duration_years": p.duration_years,
-                }
-                for p in Program.objects.select_related("department").all().order_by("name")
-            ],
-            "semesters": [
-                {
-                    "id": str(s.id),
-                    "number": s.number,
-                    "program_id": str(s.program_id),
-                    "academic_year": s.academic_year,
-                }
-                for s in Semester.objects.select_related("program").all().order_by("program__name", "number")
-            ],
-            "divisions": [
-                {
-                    "id": str(div.id),
-                    "name": div.name,
-                    "semester_id": str(div.semester_id),
-                    "capacity": div.capacity,
-                }
-                for div in Division.objects.select_related("semester", "semester__program").all().order_by(
-                    "semester__program__name", "semester__number", "name"
-                )
-            ],
-            "semester_subjects": sem_subjects_map,
-            "program_subjects": prog_subjects_map,
-            "teachers": teachers_list,
-            "teacher_subjects": ts_map,
-            "semester_teacher_subjects": sem_ts_map,
-        }
-        return render(request, self.template_name, context)
-
-
-class AcademicDepartmentCreateView(StaffRequiredMixin, View):
-    """
-    Handles creating a new Academic Department.
-    """
-
-    template_name = "staff/academic/departments/form.html"
-
-    def get(self, request, *args, **kwargs):
-        form = DepartmentForm()
-        return render(request, self.template_name, {"form": form, "is_edit": False})
-
-    def post(self, request, *args, **kwargs):
-        form = DepartmentForm(data=request.POST)
-        if form.is_valid():
-            department = form.save()
-            messages.success(request, f"Department '{department.name}' ({department.code}) created successfully.")
-            return redirect("staff:academic_departments")
-        return render(request, self.template_name, {"form": form, "is_edit": False})
-
-
-class AcademicDepartmentEditView(StaffRequiredMixin, View):
-    """
-    Handles editing an existing Academic Department.
-    Preserves relationships with Teachers and Programs.
-    """
-
-    template_name = "staff/academic/departments/form.html"
-
-    def get(self, request, id, *args, **kwargs):
-        department = get_object_or_404(Department, id=id)
-        form = DepartmentForm(instance=department)
-        return render(request, self.template_name, {"form": form, "department": department, "is_edit": True})
-
-    def post(self, request, id, *args, **kwargs):
-        department = get_object_or_404(Department, id=id)
-        form = DepartmentForm(instance=department, data=request.POST)
-        if form.is_valid():
-            department = form.save()
-            messages.success(request, f"Department '{department.name}' ({department.code}) updated successfully.")
-            return redirect("staff:academic_departments")
-        return render(request, self.template_name, {"form": form, "department": department, "is_edit": True})
-
-
 class AcademicProgramListView(StaffRequiredMixin, View):
     """
     Lists all Academic Programs with search, department filtering, and statistics.
@@ -1273,7 +1058,7 @@ class AcademicProgramListView(StaffRequiredMixin, View):
     template_name = "staff/academic/programs/list.html"
 
     def get(self, request, *args, **kwargs):
-        queryset = Program.objects.select_related("department").prefetch_related("semesters").order_by("name")
+        queryset = Program.objects.prefetch_related("semesters").order_by("name")
 
         q = request.GET.get("q", "").strip()
         if q:
@@ -1284,16 +1069,13 @@ class AcademicProgramListView(StaffRequiredMixin, View):
                 | Q(department__code__icontains=q)
             )
 
-        dept_id = request.GET.get("department", "").strip()
-        if dept_id:
-            queryset = queryset.filter(department_id=dept_id)
 
         duration = request.GET.get("duration", "").strip()
         if duration.isdigit():
             queryset = queryset.filter(duration_years=int(duration))
 
         total_programs_count = Program.objects.count()
-        departments = Department.objects.all().order_by("name")
+        departments = []
 
         paginator = Paginator(queryset, 20)
         page_number = request.GET.get("page", 1)
@@ -1309,9 +1091,7 @@ class AcademicProgramListView(StaffRequiredMixin, View):
             "page_obj": page_obj,
             "paginator": paginator,
             "q": q,
-            "current_department": dept_id,
             "current_duration": duration,
-            "departments": departments,
             "total_programs_count": total_programs_count,
             "preserved_querystring": preserved_querystring,
         }
@@ -1321,8 +1101,7 @@ class AcademicProgramListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -1358,19 +1137,14 @@ class AcademicProgramListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -1444,7 +1218,7 @@ class AcademicProgramEditView(StaffRequiredMixin, View):
     template_name = "staff/academic/programs/form.html"
 
     def get(self, request, id, *args, **kwargs):
-        program = get_object_or_404(Program.objects.select_related("department"), id=id)
+        program = get_object_or_404(Program.objects, id=id)
         form = ProgramForm(instance=program)
         cfg = getattr(program, "schedule_config", None)
         schedule_form = ProgramScheduleConfigForm(instance=cfg)
@@ -1469,7 +1243,7 @@ class AcademicProgramEditView(StaffRequiredMixin, View):
         )
 
     def post(self, request, id, *args, **kwargs):
-        program = get_object_or_404(Program.objects.select_related("department"), id=id)
+        program = get_object_or_404(Program.objects, id=id)
         form = ProgramForm(instance=program, data=request.POST)
         schedule_form = ProgramScheduleConfigForm(instance=getattr(program, "schedule_config", None), data=request.POST)
         if form.is_valid() and schedule_form.is_valid():
@@ -1489,7 +1263,7 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
     template_name = "staff/academic/semesters/list.html"
 
     def get(self, request, *args, **kwargs):
-        queryset = Semester.objects.select_related("program", "program__department").prefetch_related("divisions").order_by("program__name", "number")
+        queryset = Semester.objects.select_related("program").prefetch_related("divisions").order_by("program__name", "number")
 
         q = request.GET.get("q", "").strip()
         if q:
@@ -1515,7 +1289,7 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
             queryset = queryset.filter(academic_year__iexact=acad_year)
 
         total_semesters_count = Semester.objects.count()
-        programs = Program.objects.select_related("department").all().order_by("name")
+        programs = Program.objects.all().order_by("name")
         semesters_qs = Semester.objects.select_related("program").all().order_by("program__name", "number")
         if prog_id:
             semesters_qs = semesters_qs.filter(program_id=prog_id)
@@ -1562,8 +1336,7 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -1599,19 +1372,14 @@ class AcademicSemesterListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -1697,7 +1465,7 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         queryset = Division.objects.select_related(
-            "semester", "semester__program", "semester__program__department"
+            "semester", "semester__program"
         ).order_by("semester__program__name", "semester__number", "name")
 
         q = request.GET.get("q", "").strip()
@@ -1720,7 +1488,7 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
             queryset = queryset.filter(semester_id=sem_id)
 
         total_divisions_count = Division.objects.count()
-        programs = Program.objects.select_related("department").all().order_by("name")
+        programs = Program.objects.all().order_by("name")
         semesters_qs = Semester.objects.select_related("program").all().order_by("program__name", "number")
         if prog_id:
             semesters_qs = semesters_qs.filter(program_id=prog_id)
@@ -1759,8 +1527,7 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -1796,19 +1563,14 @@ class AcademicDivisionListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -1929,7 +1691,7 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
 
     def get(self, request, *args, **kwargs):
         queryset = Subject.objects.select_related(
-            "program", "program__department"
+            "program"
         ).prefetch_related("teacher_subjects__teacher__user").order_by("program__name", "code")
 
         q = request.GET.get("q", "").strip()
@@ -1969,7 +1731,7 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             type=Subject.Type.TUTORIAL
         ).distinct().count()
 
-        programs = Program.objects.select_related("department").all().order_by("name")
+        programs = Program.objects.all().order_by("name")
         semesters_qs = Semester.objects.select_related("program").all().order_by("program__name", "number")
         if prog_id:
             semesters_qs = semesters_qs.filter(program_id=prog_id)
@@ -2022,8 +1784,7 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -2059,19 +1820,14 @@ class AcademicSubjectListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -2135,7 +1891,7 @@ class AcademicSubjectEditView(StaffRequiredMixin, View):
 
     def get(self, request, id, *args, **kwargs):
         subject = get_object_or_404(
-            Subject.objects.select_related("program", "program__department"),
+            Subject.objects.select_related("program"),
             id=id,
         )
         form = SubjectForm(instance=subject)
@@ -2143,7 +1899,7 @@ class AcademicSubjectEditView(StaffRequiredMixin, View):
 
     def post(self, request, id, *args, **kwargs):
         subject = get_object_or_404(
-            Subject.objects.select_related("program", "program__department"),
+            Subject.objects.select_related("program"),
             id=id,
         )
         form = SubjectForm(instance=subject, data=request.POST)
@@ -2163,12 +1919,12 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
 
     def get(self, request, id, *args, **kwargs):
         subject = get_object_or_404(
-            Subject.objects.select_related("program", "program__department"),
+            Subject.objects.select_related("program"),
             id=id,
         )
         assigned_teachers = (
             TeacherSubject.objects.filter(subject=subject)
-            .select_related("teacher", "teacher__user", "teacher__department")
+            .select_related("teacher", "teacher__user")
             .order_by("priority", "created_at")
         )
         timetable_slots = (
@@ -2187,8 +1943,7 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -2224,19 +1979,14 @@ class AcademicSubjectDetailView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -2280,7 +2030,7 @@ class AcademicSafeDeleteView(StaffRequiredMixin, View):
     model_key = None
 
     MODEL_MAP = {
-        "department": (Department, "staff:academic_departments"),
+
         "program": (Program, "staff:academic_programs"),
         "semester": (Semester, "staff:academic_semesters"),
         "division": (Division, "staff:academic_divisions"),
@@ -2441,59 +2191,25 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
     def _handle_spreadsheet_bulk_save(self, payload):
         from django.db import transaction
 
-        depts_payload = payload.get("departments", [])
         progs_payload = payload.get("programs", [])
         sems_payload = payload.get("semesters", [])
         divs_payload = payload.get("divisions", [])
 
         errors = {}
-        created = {"departments": 0, "programs": 0, "semesters": 0, "divisions": 0}
-        updated = {"departments": 0, "programs": 0, "semesters": 0, "divisions": 0}
+        created = {"programs": 0, "semesters": 0, "divisions": 0}
+        updated = {"programs": 0, "semesters": 0, "divisions": 0}
 
-        dept_id_map = {}
         prog_id_map = {}
         sem_id_map = {}
 
         try:
             with transaction.atomic():
-                # 1. Departments
-                for idx, item in enumerate(depts_payload):
-                    row_id = str(item.get("id") or "")
-                    data = {"name": item.get("name", ""), "code": item.get("code", "")}
-                    if row_id and not row_id.startswith("new_"):
-                        obj = Department.objects.filter(id=row_id).first()
-                        if not obj:
-                            errors[f"dept_{idx}"] = "Department not found."
-                            raise ValueError("Department error")
-                        form = DepartmentForm(data=data, instance=obj)
-                        if form.is_valid():
-                            saved = form.save()
-                            dept_id_map[row_id] = str(saved.id)
-                            if item.get("_dirty"):
-                                updated["departments"] += 1
-                        else:
-                            errors[f"dept_{idx}"] = form.errors
-                            raise ValueError("Department error")
-                    else:
-                        form = DepartmentForm(data=data)
-                        if form.is_valid():
-                            saved = form.save()
-                            if row_id:
-                                dept_id_map[row_id] = str(saved.id)
-                            created["departments"] += 1
-                        else:
-                            errors[f"dept_{idx}"] = form.errors
-                            raise ValueError("Department error")
-
-                # 2. Programs
+                # 1. Programs
                 for idx, item in enumerate(progs_payload):
                     row_id = str(item.get("id") or "")
-                    raw_dept = str(item.get("department_id") or "")
-                    resolved_dept = dept_id_map.get(raw_dept, raw_dept)
                     data = {
                         "name": item.get("name", ""),
                         "code": item.get("code", ""),
-                        "department": resolved_dept,
                         "duration_years": item.get("duration_years", 2),
                     }
                     if row_id and not row_id.startswith("new_"):
@@ -2615,8 +2331,6 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
     def _handle_bulk_create(self, payload):
         from django.db import transaction
 
-        dept_mode = payload.get("dept_mode", "select")
-        dept_id = payload.get("dept_id")
         dept_data = payload.get("dept_data", {})
         prog_mode = payload.get("prog_mode", "select")
         prog_id = payload.get("prog_id")
@@ -2645,27 +2359,13 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
             return f"{y}-{y + 1}"
         try:
             with transaction.atomic():
-                if dept_mode == "select":
-                    department = Department.objects.filter(id=dept_id).first()
-                    if not department:
-                        errors["dept"] = "Selected department does not exist."
-                        raise ValueError("Department error")
-                else:
-                    dept_form = DepartmentForm(data=dept_data)
-                    if dept_form.is_valid():
-                        department = dept_form.save()
-                    else:
-                        errors["dept"] = dept_form.errors
-                        raise ValueError("Department error")
-
                 if prog_mode == "select":
-                    program = Program.objects.filter(id=prog_id, department=department).first()
+                    program = Program.objects.filter(id=prog_id).first()
                     if not program:
-                        errors["prog"] = "Selected program does not exist in this department."
+                        errors["prog"] = "Selected program does not exist."
                         raise ValueError("Program error")
                 else:
                     p_data = dict(prog_data)
-                    p_data["department"] = str(department.id)
                     prog_form = ProgramForm(data=p_data)
                     if prog_form.is_valid():
                         program = prog_form.save()
@@ -2858,41 +2558,32 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
     template_name = "staff/academic/bulk_create.html"
 
     def get_initial_hierarchy(self):
-        departments = Department.objects.all().order_by("name")
+        programs = Program.objects.all().order_by("name")
         data = []
-        for d in departments:
-            d_programs = []
-            for p in d.programs.all().order_by("name"):
-                p_semesters = []
-                for s in p.semesters.all().order_by("number"):
-                    s_divisions = []
-                    for div in s.divisions.all().order_by("name"):
-                        s_divisions.append({
-                            "id": str(div.id),
-                            "name": div.name,
-                            "capacity": div.capacity,
-                        })
-                    p_semesters.append({
-                        "id": str(s.id),
-                        "number": s.number,
-                        "academic_year": s.academic_year,
-                        "display_name": f"Semester {s.number} ({s.academic_year})",
-                        "divisions": s_divisions,
+        for p in programs:
+            p_semesters = []
+            for s in p.semesters.all().order_by("number"):
+                s_divisions = []
+                for div in s.divisions.all().order_by("name"):
+                    s_divisions.append({
+                        "id": str(div.id),
+                        "name": div.name,
+                        "capacity": div.capacity,
                     })
-                d_programs.append({
-                    "id": str(p.id),
-                    "name": p.name,
-                    "code": p.code,
-                    "duration_years": p.duration_years,
-                    "display_name": f"{p.name} ({p.code})",
-                    "semesters": p_semesters,
+                p_semesters.append({
+                    "id": str(s.id),
+                    "number": s.number,
+                    "academic_year": s.academic_year,
+                    "display_name": f"Semester {s.number} ({s.academic_year})",
+                    "divisions": s_divisions,
                 })
             data.append({
-                "id": str(d.id),
-                "name": d.name,
-                "code": d.code,
-                "display_name": f"{d.name} ({d.code})",
-                "programs": d_programs,
+                "id": str(p.id),
+                "name": p.name,
+                "code": p.code,
+                "duration_years": p.duration_years,
+                "display_name": f"{p.name} ({p.code})",
+                "semesters": p_semesters,
             })
         return data
 
@@ -2962,8 +2653,7 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -2999,19 +2689,14 @@ class AcademicStructureWizardView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -3064,7 +2749,7 @@ class TeacherSubjectAssignView(StaffRequiredMixin, View):
 
     def get(self, request, teacher_id, assignment_id=None, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=teacher_id
+            TeacherProfile.objects.select_related("user"), id=teacher_id
         )
         assignment = None
         if assignment_id:
@@ -3078,7 +2763,7 @@ class TeacherSubjectAssignView(StaffRequiredMixin, View):
 
     def post(self, request, teacher_id, assignment_id=None, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=teacher_id
+            TeacherProfile.objects.select_related("user"), id=teacher_id
         )
         assignment = None
         if assignment_id:
@@ -3126,7 +2811,7 @@ class TeacherAvailabilityManageView(StaffRequiredMixin, View):
 
     def get(self, request, teacher_id, availability_id=None, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=teacher_id
+            TeacherProfile.objects.select_related("user"), id=teacher_id
         )
         availability = None
         if availability_id:
@@ -3147,7 +2832,7 @@ class TeacherAvailabilityManageView(StaffRequiredMixin, View):
 
     def post(self, request, teacher_id, availability_id=None, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=teacher_id
+            TeacherProfile.objects.select_related("user"), id=teacher_id
         )
         availability = None
         if availability_id:
@@ -3242,7 +2927,7 @@ class TeacherLeaveManageView(StaffRequiredMixin, View):
 
     def get(self, request, teacher_id, leave_id=None, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=teacher_id
+            TeacherProfile.objects.select_related("user"), id=teacher_id
         )
         leave = None
         if leave_id:
@@ -3263,7 +2948,7 @@ class TeacherLeaveManageView(StaffRequiredMixin, View):
 
     def post(self, request, teacher_id, leave_id=None, *args, **kwargs):
         teacher = get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"), id=teacher_id
+            TeacherProfile.objects.select_related("user"), id=teacher_id
         )
         leave = None
         if leave_id:
@@ -3372,8 +3057,7 @@ class ClassroomListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -3409,19 +3093,14 @@ class ClassroomListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -3569,8 +3248,7 @@ class LaboratoryListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -3606,19 +3284,14 @@ class LaboratoryListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -3717,7 +3390,7 @@ class TimetableListView(StaffRequiredMixin, View):
     template_name = "staff/timetables/list.html"
 
     def get(self, request, *args, **kwargs):
-        queryset = Timetable.objects.select_related("semester", "semester__program", "semester__program__department", "created_by").all().order_by("-created_at", "-version", "-id")
+        queryset = Timetable.objects.select_related("semester", "semester__program", "created_by").all().order_by("-created_at", "-version", "-id")
 
         q = request.GET.get("q", "").strip()
         program_id = request.GET.get("program", "").strip()
@@ -3825,8 +3498,7 @@ class TimetableListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -3862,19 +3534,14 @@ class TimetableListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -3991,7 +3658,7 @@ class TimetableDetailView(StaffRequiredMixin, View):
     def get(self, request, id, *args, **kwargs):
         timetable = get_object_or_404(
             Timetable.objects.select_related(
-                "semester", "semester__program", "semester__program__department", "created_by"
+                "semester", "semester__program", "created_by"
             ),
             id=id,
         )
@@ -4136,8 +3803,7 @@ class TimetableDetailView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -4173,19 +3839,14 @@ class TimetableDetailView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -5041,8 +4702,7 @@ class TimetableConflictListView(StaffRequiredMixin, View):
             context["back_url"] = next_url
         else:
             context["back_url"] = reverse("staff:timetables")
-        context["departments"] = Department.objects.all().order_by("name")
-        context["programs"] = Program.objects.select_related("department").all().order_by("name")
+        context["programs"] = Program.objects.all().order_by("name")
         sem_subjects_map = {}
         for sem_obj in Semester.objects.prefetch_related("subjects").all():
             sem_subjects_map[str(sem_obj.id)] = [
@@ -5078,19 +4738,14 @@ class TimetableConflictListView(StaffRequiredMixin, View):
                 sem_ts_map.setdefault(str(ts.division.semester_id), {})[str(ts.subject_id)] = str(ts.teacher_id)
 
         context["spreadsheet_data"] = {
-            "departments": [
-                {"id": str(d.id), "name": d.name, "code": d.code}
-                for d in Department.objects.all().order_by("name")
-            ],
             "programs": [
                 {
                     "id": str(p.id),
                     "name": p.name,
                     "code": p.code,
-                    "department_id": str(p.department_id),
                     "duration_years": p.duration_years,
                 }
-                for p in Program.objects.select_related("department").all().order_by("name")
+                for p in Program.objects.all().order_by("name")
             ],
             "semesters": [
                 {
@@ -5233,7 +4888,7 @@ class CurriculumMatrixView(StaffRequiredMixin, View):
     def get(self, request, *args, **kwargs):
         from staff.forms import AcademicYearChoiceField
 
-        programs = Program.objects.select_related("department").all().order_by("name")
+        programs = Program.objects.all().order_by("name")
         prog_id = request.GET.get("program", "").strip()
         sem_id = request.GET.get("semester", "").strip()
         acad_year = request.GET.get("academic_year", "").strip() or "2026-2027"
@@ -5450,60 +5105,339 @@ class AcademicMonitoringView(StaffRequiredMixin, View):
 
 class StaffMarksManageView(StaffRequiredMixin, View):
     """
-    Staff-only marks entry, editing, validation, and publishing workflow.
+    Staff-only marks entry, editing, validation, publishing, audit history,
+    CSV export, and PDF marksheet download workflow.
     Teachers are never permitted to manage marks.
     """
 
     template_name = "staff/academics/marks_manage.html"
 
-    def get(self, request, *args, **kwargs):
+    def _build_filtered_context(self, request):
         import uuid as uuid_lib
         from accounts.models import StudentProfile
 
-        schedules = ExamSchedule.objects.select_related(
+        programs = Program.objects.order_by("code", "name")
+        semesters = Semester.objects.select_related("program").order_by("program__code", "number")
+        divisions = Division.objects.select_related("semester", "semester__program").order_by(
+            "semester__program__code", "semester__number", "name"
+        )
+        examinations = Examination.objects.select_related("semester", "semester__program").order_by(
+            "-start_date", "name"
+        )
+        academic_years = list(
+            Examination.objects.values_list("academic_year", flat=True).distinct().order_by("-academic_year")
+        )
+
+        q = (request.GET.get("q") or "").strip()
+        year_filter = (request.GET.get("academic_year") or "").strip()
+        program_filter = (request.GET.get("program") or "").strip()
+        semester_filter = (request.GET.get("semester") or "").strip()
+        division_filter = (request.GET.get("division") or "").strip()
+        exam_filter = (request.GET.get("examination") or "").strip()
+        schedule_filter = (request.GET.get("schedule") or "").strip()
+        status_filter = (request.GET.get("status") or "").strip().upper()
+
+        schedules_qs = ExamSchedule.objects.select_related(
             "examination", "examination__semester", "examination__semester__program", "subject"
         ).order_by("-examination__start_date", "exam_date", "subject__code")
 
-        schedule_id = (request.GET.get("schedule") or "").strip()
-        selected_schedule = None
-        student_rows = []
-
-        if schedule_id:
+        if year_filter:
+            schedules_qs = schedules_qs.filter(examination__academic_year=year_filter)
+            examinations = examinations.filter(academic_year=year_filter)
+        if program_filter:
             try:
-                uid = uuid_lib.UUID(schedule_id)
-                selected_schedule = schedules.filter(id=uid).first()
+                pid = uuid_lib.UUID(program_filter)
+                schedules_qs = schedules_qs.filter(examination__semester__program_id=pid)
+                semesters = semesters.filter(program_id=pid)
+                divisions = divisions.filter(semester__program_id=pid)
+                examinations = examinations.filter(semester__program_id=pid)
+            except ValueError:
+                program_filter = ""
+        if semester_filter:
+            try:
+                sid = uuid_lib.UUID(semester_filter)
+                schedules_qs = schedules_qs.filter(examination__semester_id=sid)
+                divisions = divisions.filter(semester_id=sid)
+                examinations = examinations.filter(semester_id=sid)
+            except ValueError:
+                semester_filter = ""
+        if exam_filter:
+            try:
+                eid = uuid_lib.UUID(exam_filter)
+                schedules_qs = schedules_qs.filter(examination_id=eid)
+            except ValueError:
+                exam_filter = ""
+
+        selected_schedule = None
+        if schedule_filter:
+            try:
+                scid = uuid_lib.UUID(schedule_filter)
+                selected_schedule = schedules_qs.filter(id=scid).first()
             except ValueError:
                 messages.error(request, "Invalid exam schedule identifier.")
+                schedule_filter = ""
 
+        # Build ledger rows
+        ledger_rows = []
         if selected_schedule:
-            students = (
-                StudentProfile.objects.filter(
-                    division__semester_id=selected_schedule.examination.semester_id,
-                    status=StudentProfile.Status.ACTIVE,
+            students_qs = StudentProfile.objects.filter(
+                division__semester_id=selected_schedule.examination.semester_id,
+                status=StudentProfile.Status.ACTIVE,
+            ).select_related("user", "division", "division__semester", "division__semester__program")
+            if division_filter:
+                try:
+                    students_qs = students_qs.filter(division_id=uuid_lib.UUID(division_filter))
+                except ValueError:
+                    division_filter = ""
+            if q:
+                students_qs = students_qs.filter(
+                    Q(roll_number__icontains=q)
+                    | Q(student_code__icontains=q)
+                    | Q(user__first_name__icontains=q)
+                    | Q(user__last_name__icontains=q)
+                    | Q(user__username__icontains=q)
                 )
-                .select_related("user", "division")
-                .order_by("division__name", "roll_number", "user__username")
-            )
+            students = list(students_qs.order_by("division__name", "roll_number", "user__username"))
             existing_marks = {
                 m.student_id: m
-                for m in StudentMark.objects.filter(exam_schedule=selected_schedule)
+                for m in StudentMark.objects.filter(exam_schedule=selected_schedule).select_related(
+                    "entered_by", "published_by"
+                )
             }
             for st in students:
-                student_rows.append({"student": st, "mark": existing_marks.get(st.id)})
+                m = existing_marks.get(st.id)
+                if status_filter == "PUBLISHED" and (not m or m.status != StudentMark.Status.PUBLISHED):
+                    continue
+                if status_filter == "DRAFT" and (not m or m.status != StudentMark.Status.DRAFT):
+                    continue
+                if status_filter == "MISSING" and m is not None:
+                    continue
+                ledger_rows.append({"student": st, "schedule": selected_schedule, "mark": m})
+        else:
+            marks_qs = StudentMark.objects.select_related(
+                "student",
+                "student__user",
+                "student__division",
+                "student__division__semester",
+                "student__division__semester__program",
+                "exam_schedule",
+                "exam_schedule__examination",
+                "exam_schedule__subject",
+            ).order_by("-updated_at", "student__roll_number")
+            marks_qs = marks_qs.filter(exam_schedule__in=schedules_qs)
+            if division_filter:
+                try:
+                    marks_qs = marks_qs.filter(student__division_id=uuid_lib.UUID(division_filter))
+                except ValueError:
+                    division_filter = ""
+            if status_filter in (StudentMark.Status.DRAFT, StudentMark.Status.PUBLISHED):
+                marks_qs = marks_qs.filter(status=status_filter)
+            if q:
+                marks_qs = marks_qs.filter(
+                    Q(student__roll_number__icontains=q)
+                    | Q(student__student_code__icontains=q)
+                    | Q(student__user__first_name__icontains=q)
+                    | Q(student__user__last_name__icontains=q)
+                    | Q(student__user__username__icontains=q)
+                    | Q(exam_schedule__subject__code__icontains=q)
+                    | Q(exam_schedule__subject__name__icontains=q)
+                )
+            for m in marks_qs[:200]:
+                ledger_rows.append({"student": m.student, "schedule": m.exam_schedule, "mark": m})
 
-        return render(
-            request,
-            self.template_name,
+        # KPI aggregates (real DB counts scoped to filtered schedules)
+        total_subjects = schedules_qs.count()
+        subjects_graded = schedules_qs.filter(marks__isnull=False).distinct().count()
+        scoped_marks_qs = StudentMark.objects.filter(exam_schedule__in=schedules_qs)
+        if division_filter:
+            try:
+                scoped_marks_qs = scoped_marks_qs.filter(student__division_id=uuid_lib.UUID(division_filter))
+            except ValueError:
+                pass
+        students_evaluated = scoped_marks_qs.values("student_id").distinct().count()
+        total_students = StudentProfile.objects.filter(status=StudentProfile.Status.ACTIVE).count()
+        evaluated_pct = round((students_evaluated / total_students) * 100.0, 1) if total_students else 0.0
+        draft_marks_count = scoped_marks_qs.filter(status=StudentMark.Status.DRAFT).count()
+        published_marks_count = scoped_marks_qs.filter(status=StudentMark.Status.PUBLISHED).count()
+
+        # Audit logs grouped by student_mark_id for drawer inspection
+        mark_ids = [r["mark"].id for r in ledger_rows if r["mark"] is not None]
+        audit_by_mark = {}
+        if mark_ids:
+            for log in (
+                MarksAuditLog.objects.filter(student_mark_id__in=mark_ids)
+                .select_related("changed_by")
+                .order_by("-created_at")[:500]
+            ):
+                key = str(log.student_mark_id)
+                audit_by_mark.setdefault(key, []).append(
+                    {
+                        "action": log.action,
+                        "old_marks": str(log.old_marks) if log.old_marks is not None else "—",
+                        "new_marks": str(log.new_marks) if log.new_marks is not None else "—",
+                        "old_status": log.old_status or "—",
+                        "new_status": log.new_status or "—",
+                        "changed_by": (log.changed_by.get_full_name() or log.changed_by.username) if log.changed_by else "System",
+                        "reason": log.reason or "—",
+                        "created_at": log.created_at.strftime("%Y-%m-%d %H:%M"),
+                    }
+                )
+        import json as json_lib
+        for row in ledger_rows:
+            row["audit_logs"] = audit_by_mark.get(str(row["mark"].id), []) if row["mark"] else []
+            row["audit_logs_json"] = json_lib.dumps(row["audit_logs"])
+
+        # Real JSON payloads for Create Student Marksheet drawer (no sample/fake data)
+        drawer_exams = []
+        for ex in examinations:
+            ex_schedules = list(
+                ExamSchedule.objects.filter(examination=ex)
+                .select_related("subject")
+                .order_by("subject__code")
+            )
+            drawer_exams.append(
+                {
+                    "id": str(ex.id),
+                    "name": ex.name,
+                    "academic_year": ex.academic_year,
+                    "program_id": str(ex.semester.program_id) if ex.semester.program_id else "",
+                    "semester_id": str(ex.semester_id),
+                    "schedules": [
+                        {
+                            "id": str(sc.id),
+                            "subject_code": sc.subject.code,
+                            "subject_name": sc.subject.name,
+                            "max_marks": sc.max_marks,
+                            "passing_marks": sc.passing_marks,
+                        }
+                        for sc in ex_schedules
+                    ],
+                }
+            )
+
+        drawer_students = [
             {
-                "schedules": schedules,
-                "selected_schedule": selected_schedule,
-                "student_rows": student_rows,
-                "back_url": reverse("staff:academic_monitoring"),
-            },
-        )
+                "id": str(st.id),
+                "label": f"{st.roll_number or st.student_code} • {st.user.get_full_name() or st.user.username}",
+                "division_id": str(st.division_id),
+                "semester_id": str(st.division.semester_id),
+                "program_id": str(st.division.semester.program_id) if st.division.semester.program_id else "",
+            }
+            for st in StudentProfile.objects.filter(status=StudentProfile.Status.ACTIVE)
+            .select_related("user", "division", "division__semester")
+            .order_by("roll_number", "user__username")
+        ]
+
+        return {
+            "programs": programs,
+            "semesters": semesters,
+            "divisions": divisions,
+            "examinations": examinations,
+            "academic_years": academic_years,
+            "schedules": schedules_qs,
+            "selected_schedule": selected_schedule,
+            "ledger_rows": ledger_rows,
+            "q": q,
+            "year_filter": year_filter,
+            "program_filter": program_filter,
+            "semester_filter": semester_filter,
+            "division_filter": division_filter,
+            "exam_filter": exam_filter,
+            "schedule_filter": schedule_filter,
+            "status_filter": status_filter,
+            "total_subjects": total_subjects,
+            "subjects_graded": subjects_graded,
+            "pending_subjects": max(total_subjects - subjects_graded, 0),
+            "students_evaluated": students_evaluated,
+            "total_students": total_students,
+            "evaluated_pct": evaluated_pct,
+            "draft_marks_count": draft_marks_count,
+            "published_marks_count": published_marks_count,
+            "drawer_exams_json": json_lib.dumps(drawer_exams),
+            "drawer_students_json": json_lib.dumps(drawer_students),
+            "back_url": reverse("staff:academic_monitoring"),
+        }
+
+    def get(self, request, *args, **kwargs):
+        import csv
+        import uuid as uuid_lib
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.http import HttpResponse
+        from accounts.models import StudentProfile
+        from academics.services.academic_results_service import AcademicResultsService
+
+        # Individual marksheet PDF download
+        marksheet_student_id = (request.GET.get("marksheet_student") or "").strip()
+        marksheet_exam_id = (request.GET.get("marksheet_exam") or "").strip()
+        if marksheet_student_id and marksheet_exam_id:
+            try:
+                student = StudentProfile.objects.select_related("user", "division").get(
+                    id=uuid_lib.UUID(marksheet_student_id)
+                )
+                pdf_bytes = AcademicResultsService.generate_marksheet_pdf(student, marksheet_exam_id)
+                response = HttpResponse(pdf_bytes, content_type="application/pdf")
+                response["Content-Disposition"] = f'inline; filename="marksheet_{student.student_code}.pdf"'
+                return response
+            except (StudentProfile.DoesNotExist, ValueError, DjangoValidationError) as exc:
+                messages.error(request, f"Marksheet unavailable: {exc}")
+                return redirect(reverse("staff:marks_manage"))
+
+        ctx = self._build_filtered_context(request)
+
+        # CSV export of filtered ledger
+        if (request.GET.get("export") or "").strip().lower() == "csv":
+            response = HttpResponse(content_type="text/csv")
+            response["Content-Disposition"] = 'attachment; filename="marks_ledger.csv"'
+            writer = csv.writer(response)
+            writer.writerow([
+                "Roll No",
+                "Student Code",
+                "Student Name",
+                "Program",
+                "Semester",
+                "Division",
+                "Examination",
+                "Subject Code",
+                "Subject Name",
+                "Marks Obtained",
+                "Max Marks",
+                "Passing Marks",
+                "Absent",
+                "Grade",
+                "Result",
+                "Status",
+            ])
+            for row in ctx["ledger_rows"]:
+                st = row["student"]
+                sc = row["schedule"]
+                m = row["mark"]
+                writer.writerow([
+                    _csv_safe(st.roll_number),
+                    _csv_safe(st.student_code),
+                    _csv_safe(st.user.get_full_name() or st.user.username),
+                    _csv_safe(sc.examination.semester.program.code if sc.examination.semester.program_id else ""),
+                    _csv_safe(f"Sem {sc.examination.semester.number}"),
+                    _csv_safe(st.division.name),
+                    _csv_safe(sc.examination.name),
+                    _csv_safe(sc.subject.code),
+                    _csv_safe(sc.subject.name),
+                    _csv_safe("" if not m else ("AB" if m.is_absent else str(m.marks_obtained))),
+                    _csv_safe(sc.max_marks),
+                    _csv_safe(sc.passing_marks),
+                    _csv_safe("Yes" if (m and m.is_absent) else "No"),
+                    _csv_safe(m.grade if m else "—"),
+                    _csv_safe(("ABSENT" if m.is_absent else ("PASS" if m.is_pass else "FAIL")) if m else "MISSING"),
+                    _csv_safe(m.status if m else "MISSING"),
+                ])
+            return response
+
+        return render(request, self.template_name, ctx)
 
     def post(self, request, *args, **kwargs):
+        import uuid as uuid_lib
         from django.core.exceptions import PermissionDenied as DjangoPermissionDenied, ValidationError as DjangoValidationError
+        from django.db import transaction
+        from django.utils import timezone
         from academics.services.academic_results_service import AcademicResultsService
 
         action = (request.POST.get("action") or "save").strip().lower()
@@ -5519,6 +5453,94 @@ class StaffMarksManageView(StaffRequiredMixin, View):
                     division_id=division_id,
                 )
                 messages.success(request, f"Published {count} mark record(s).")
+            elif action in ("publish_single", "bulk_publish"):
+                raw_ids = (
+                    [request.POST.get("mark_id")]
+                    if action == "publish_single"
+                    else request.POST.getlist("mark_ids")
+                )
+                mark_uuids = [uuid_lib.UUID(mid) for mid in raw_ids if mid]
+                if not mark_uuids:
+                    messages.warning(request, "No draft marks selected to publish.")
+                else:
+                    now = timezone.now()
+                    published_count = 0
+                    with transaction.atomic():
+                        for m in StudentMark.objects.filter(
+                            id__in=mark_uuids, status=StudentMark.Status.DRAFT
+                        ):
+                            old_status = m.status
+                            m.status = StudentMark.Status.PUBLISHED
+                            m.published_by = request.user
+                            m.published_at = now
+                            m.save(update_fields=["status", "published_by", "published_at", "updated_at"])
+                            MarksAuditLog.objects.create(
+                                student_mark=m,
+                                action=MarksAuditLog.Action.PUBLISHED,
+                                old_marks=m.marks_obtained,
+                                new_marks=m.marks_obtained,
+                                old_status=old_status,
+                                new_status=StudentMark.Status.PUBLISHED,
+                                changed_by=request.user,
+                                reason="Result published",
+                            )
+                            published_count += 1
+                    messages.success(request, f"Published {published_count} mark record(s).")
+            elif action == "create_marksheet":
+                student_id = (request.POST.get("student") or "").strip()
+                exam_id = (request.POST.get("examination") or "").strip()
+                publish_now = request.POST.get("publish_now") == "1"
+                schedule_ids = request.POST.getlist("schedule_ids")
+                if not student_id or not exam_id or not schedule_ids:
+                    messages.error(request, "Select a student, examination, and at least one subject schedule.")
+                else:
+                    saved_marks = []
+                    for sid in schedule_ids:
+                        raw_val = (request.POST.get(f"marks_{sid}") or "").strip()
+                        is_abs = request.POST.get(f"absent_{sid}") == "on"
+                        if raw_val == "" and not is_abs:
+                            continue
+                        mark = AcademicResultsService.enter_or_update_mark(
+                            user=request.user,
+                            exam_schedule_id=sid,
+                            student_id=student_id,
+                            marks_obtained=raw_val or "0",
+                            is_absent=is_abs,
+                            reason="Entered via Create Student Marksheet drawer",
+                        )
+                        saved_marks.append(mark)
+                    if not saved_marks:
+                        messages.warning(request, "No marks were entered.")
+                    elif publish_now and len(saved_marks) < len(schedule_ids):
+                        messages.error(
+                            request,
+                            "Cannot publish marksheet with missing subject marks. Saved entered marks as Draft.",
+                        )
+                    elif publish_now:
+                        now = timezone.now()
+                        with transaction.atomic():
+                            for m in saved_marks:
+                                if m.status == StudentMark.Status.DRAFT:
+                                    old_status = m.status
+                                    m.status = StudentMark.Status.PUBLISHED
+                                    m.published_by = request.user
+                                    m.published_at = now
+                                    m.save(update_fields=["status", "published_by", "published_at", "updated_at"])
+                                    MarksAuditLog.objects.create(
+                                        student_mark=m,
+                                        action=MarksAuditLog.Action.PUBLISHED,
+                                        old_marks=m.marks_obtained,
+                                        new_marks=m.marks_obtained,
+                                        old_status=old_status,
+                                        new_status=StudentMark.Status.PUBLISHED,
+                                        changed_by=request.user,
+                                        reason="Published via Create Student Marksheet drawer",
+                                    )
+                        return redirect(
+                            f"{reverse('staff:marks_manage')}?marksheet_student={student_id}&marksheet_exam={exam_id}"
+                        )
+                    else:
+                        messages.success(request, f"Saved {len(saved_marks)} draft mark record(s).")
             else:
                 AcademicResultsService.enter_or_update_mark(
                     user=request.user,
@@ -5762,7 +5784,7 @@ class AcademicSubjectBulkView(StaffRequiredMixin, View):
         sem_id = request.GET.get("semester", "").strip()
         acad_year = request.GET.get("academic_year", "").strip()
 
-        programs = Program.objects.select_related("department").all().order_by("name")
+        programs = Program.objects.all().order_by("name")
         semesters = Semester.objects.select_related("program").all().order_by("program__name", "number")
         if prog_id:
             semesters = semesters.filter(program_id=prog_id)
@@ -6040,16 +6062,22 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
     template_name = "staff/timetables/history.html"
 
     def get(self, request, *args, **kwargs):
+        import json as json_lib
         import uuid as uuid_lib
+        from django.db.models import Count
         from academics.models import TimetableChangeLog
 
         current_timetable = (request.GET.get("timetable") or "").strip()
         current_action = (request.GET.get("action") or "").strip()
+        current_q = (request.GET.get("q") or "").strip()
 
         timetables = list(
-            Timetable.objects.select_related("semester", "semester__program")
+            Timetable.objects.select_related("semester", "semester__program", "created_by")
+            .annotate(slot_count=Count("slots"))
             .order_by("-created_at")
         )
+        version_cards = timetables[:6]
+
         qs = (
             TimetableChangeLog.objects.select_related(
                 "timetable",
@@ -6074,20 +6102,38 @@ class TimetableChangeLogView(StaffRequiredMixin, View):
             else:
                 qs = qs.none()
 
+        if current_q:
+            qs = qs.filter(
+                Q(reason__icontains=current_q)
+                | Q(changed_by__username__icontains=current_q)
+                | Q(changed_by__first_name__icontains=current_q)
+                | Q(changed_by__last_name__icontains=current_q)
+                | Q(timetable__semester__program__code__icontains=current_q)
+                | Q(timetable__academic_year__icontains=current_q)
+            )
+
         from django.core.paginator import Paginator
         paginator = Paginator(qs, 25)
         page_obj = paginator.get_page(request.GET.get("page"))
+
+        for log in page_obj.object_list:
+            log.old_data_json = json_lib.dumps(log.old_data) if log.old_data else ""
+            log.new_data_json = json_lib.dumps(log.new_data) if log.new_data else ""
 
         return render(
             request,
             self.template_name,
             {
                 "timetables": timetables,
+                "version_cards": version_cards,
                 "actions": TimetableChangeLog.Action.choices,
                 "current_timetable": current_timetable,
                 "current_action": current_action,
+                "current_q": current_q,
                 "page_obj": page_obj,
+                "paginator": paginator,
                 "logs": page_obj.object_list,
+                "total_logs_count": paginator.count,
                 "back_url": reverse("staff:timetables"),
             },
         )
@@ -6300,19 +6346,29 @@ class SubstitutionManageView(StaffRequiredMixin, View):
     template_name = "staff/timetables/substitutions.html"
 
     def get(self, request, *args, **kwargs):
-        from academics.models import TeacherLeave
+        from django.utils import timezone
+        from academics.models import TeacherLeave, TeacherSubstitution
         from academics.services.substitute_service import SubstituteSuggestionService
 
+        today = timezone.localdate()
         pending_leaves = list(
             TeacherLeave.objects.filter(status=TeacherLeave.Status.PENDING)
             .select_related("teacher", "teacher__user")
             .order_by("start_date", "created_at")
         )
+        # Only active or upcoming approved leaves trigger substitutions; expired leaves remain historical
         approved_leaves = list(
-            TeacherLeave.objects.filter(status=TeacherLeave.Status.APPROVED)
+            TeacherLeave.objects.filter(
+                status=TeacherLeave.Status.APPROVED,
+                end_date__gte=today,
+            )
             .select_related("teacher", "teacher__user")
-            .order_by("-start_date", "-created_at")
+            .order_by("start_date", "created_at")
         )
+        expired_leaves_count = TeacherLeave.objects.filter(
+            status=TeacherLeave.Status.APPROVED,
+            end_date__lt=today,
+        ).count()
 
         leave_id = (request.GET.get("leave") or "").strip()
         selected_leave = None
@@ -6322,6 +6378,7 @@ class SubstitutionManageView(StaffRequiredMixin, View):
                 TeacherLeave.objects.select_related("teacher", "teacher__user"),
                 id=leave_id,
                 status=TeacherLeave.Status.APPROVED,
+                end_date__gte=today,
             )
         elif approved_leaves:
             selected_leave = approved_leaves[0]
@@ -6329,26 +6386,113 @@ class SubstitutionManageView(StaffRequiredMixin, View):
         if selected_leave is not None:
             suggestions_data = SubstituteSuggestionService.get_suggestions_for_leave(selected_leave)
 
+        queue_q = (request.GET.get("q") or "").strip()
+        queue_status = (request.GET.get("sub_status") or "").strip().upper()
+        recent_qs = TeacherSubstitution.objects.select_related(
+            "timetable_slot",
+            "timetable_slot__subject",
+            "timetable_slot__division",
+            "absent_teacher",
+            "absent_teacher__user",
+            "substitute_teacher",
+            "substitute_teacher__user",
+            "assigned_by",
+        ).order_by("-created_at")
+
+        if queue_status in {c[0] for c in TeacherSubstitution.Status.choices}:
+            recent_qs = recent_qs.filter(status=queue_status)
+        if queue_q:
+            recent_qs = recent_qs.filter(
+                Q(absent_teacher__user__username__icontains=queue_q)
+                | Q(absent_teacher__user__first_name__icontains=queue_q)
+                | Q(absent_teacher__user__last_name__icontains=queue_q)
+                | Q(substitute_teacher__user__username__icontains=queue_q)
+                | Q(substitute_teacher__user__first_name__icontains=queue_q)
+                | Q(substitute_teacher__user__last_name__icontains=queue_q)
+                | Q(timetable_slot__subject__code__icontains=queue_q)
+                | Q(timetable_slot__subject__name__icontains=queue_q)
+                | Q(timetable_slot__division__name__icontains=queue_q)
+            )
+        recent_substitutions = list(recent_qs[:50])
+        for sub in recent_substitutions:
+            if sub.status == TeacherSubstitution.Status.CONFIRMED:
+                sub.replacement_candidates = [
+                    c for c in SubstituteSuggestionService.find_candidates_for_slot(
+                        sub.timetable_slot, sub.teacher_leave
+                    )
+                    if c["teacher_id"] != str(sub.substitute_teacher_id)
+                ]
+            else:
+                sub.replacement_candidates = []
+        confirmed_sub_count = TeacherSubstitution.objects.filter(
+            status=TeacherSubstitution.Status.CONFIRMED
+        ).count()
+        total_sub_count = TeacherSubstitution.objects.count()
+        affected_slot_count = len(suggestions_data["affected_slots"]) if suggestions_data else 0
+
         return render(
             request,
             self.template_name,
             {
                 "pending_leaves": pending_leaves,
                 "approved_leaves": approved_leaves,
+                "expired_leaves_count": expired_leaves_count,
                 "selected_leave": selected_leave,
                 "suggestions_data": suggestions_data,
+                "recent_substitutions": recent_substitutions,
+                "affected_slot_count": affected_slot_count,
+                "confirmed_sub_count": confirmed_sub_count,
+                "total_sub_count": total_sub_count,
+                "queue_q": queue_q,
+                "queue_status": queue_status,
+                "status_choices": TeacherSubstitution.Status.choices,
                 "back_url": reverse("staff:timetables"),
             },
         )
 
     def post(self, request, *args, **kwargs):
         from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.db import transaction
+        from academics.models import TeacherSubstitution
         from academics.services.substitute_service import SubstituteSuggestionService
 
+        action = (request.POST.get("action") or "").strip().lower()
         slot_id = (request.POST.get("slot_id") or "").strip()
         leave_id = (request.POST.get("leave_id") or "").strip()
         substitute_teacher_id = (request.POST.get("substitute_teacher_id") or "").strip()
         reason = (request.POST.get("reason") or "").strip()
+
+        if action == "change_substitute":
+            sub_id = (request.POST.get("substitution_id") or "").strip()
+            if not sub_id or not substitute_teacher_id:
+                messages.error(request, "Existing assignment and replacement teacher are required.")
+                return redirect("staff:substitutions")
+            old_sub = get_object_or_404(
+                TeacherSubstitution.objects.select_related("timetable_slot", "substitute_teacher", "substitute_teacher__user"),
+                id=sub_id,
+                status=TeacherSubstitution.Status.CONFIRMED,
+            )
+            if str(old_sub.substitute_teacher_id) == substitute_teacher_id:
+                messages.error(request, "Selected teacher is already assigned to this slot.")
+                return redirect("staff:substitutions")
+            try:
+                with transaction.atomic():
+                    old_sub.status = TeacherSubstitution.Status.CANCELLED
+                    old_sub.save(update_fields=["status"])
+                    SubstituteSuggestionService.confirm_substitution(
+                        slot_id=str(old_sub.timetable_slot_id),
+                        substitute_teacher_id=substitute_teacher_id,
+                        reason=reason or f"Reassigned from {old_sub.substitute_teacher.user.get_full_name() or old_sub.substitute_teacher.user.username}",
+                        assigned_by=request.user,
+                        teacher_leave_id=str(old_sub.teacher_leave_id) if old_sub.teacher_leave_id else None,
+                    )
+                messages.success(request, "Substitute teacher changed successfully. Previous assignment preserved in history.")
+            except DjangoValidationError as exc:
+                err_msg = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                messages.error(request, f"Could not change substitute: {err_msg}")
+            except Exception as exc:
+                messages.error(request, f"Could not change substitute: {exc}")
+            return redirect("staff:substitutions")
 
         if not slot_id or not substitute_teacher_id:
             messages.error(request, "Timetable slot and substitute teacher are required.")
@@ -6500,13 +6644,23 @@ class ExamEditView(StaffRequiredMixin, View):
 class ExamDetailView(StaffRequiredMixin, View):
     template_name = "staff/timetables/exam_detail.html"
 
-    def get(self, request, id, *args, **kwargs):
-        exam = get_object_or_404(
-            Examination.objects.select_related("semester", "semester__program"),
-            id=id,
-        )
+    def _render_detail(
+        self,
+        request,
+        exam,
+        schedule_form=None,
+        show_schedule_modal=False,
+        exam_form=None,
+        show_edit_exam_modal=False,
+    ):
+        from .forms import ExaminationForm, ExamScheduleForm
+
         schedules = exam.schedules.select_related("subject", "classroom", "laboratory").order_by("exam_date", "start_time")
         conflicts = _find_exam_schedule_conflicts(exam)
+        if schedule_form is None and exam.status == Examination.Status.DRAFT:
+            schedule_form = ExamScheduleForm(examination=exam)
+        if exam_form is None and exam.status == Examination.Status.DRAFT:
+            exam_form = ExaminationForm(instance=exam)
         return render(
             request,
             self.template_name,
@@ -6514,9 +6668,66 @@ class ExamDetailView(StaffRequiredMixin, View):
                 "exam": exam,
                 "schedules": schedules,
                 "conflicts": conflicts,
+                "schedule_form": schedule_form,
+                "show_schedule_modal": show_schedule_modal,
+                "exam_form": exam_form,
+                "show_edit_exam_modal": show_edit_exam_modal,
                 "back_url": reverse("staff:exam_timetables"),
             },
         )
+
+    def get(self, request, id, *args, **kwargs):
+        exam = get_object_or_404(
+            Examination.objects.select_related("semester", "semester__program"),
+            id=id,
+        )
+        return self._render_detail(request, exam)
+
+    def post(self, request, id, *args, **kwargs):
+        from .forms import ExaminationForm, ExamScheduleForm
+
+        exam = get_object_or_404(
+            Examination.objects.select_related("semester", "semester__program"),
+            id=id,
+        )
+        action = (request.POST.get("action") or "").strip().lower()
+
+        if action == "edit_exam":
+            if exam.status == Examination.Status.PUBLISHED:
+                messages.error(request, "Published examinations cannot be edited.")
+                return redirect("staff:exam_detail", id=exam.id)
+            form = ExaminationForm(request.POST, instance=exam)
+            if form.is_valid():
+                updated = form.save()
+                messages.success(request, f"Examination '{updated.name}' updated.")
+                return redirect("staff:exam_detail", id=exam.id)
+            return self._render_detail(request, exam, exam_form=form, show_edit_exam_modal=True)
+
+        if action == "edit_schedule":
+            if exam.status == Examination.Status.PUBLISHED:
+                messages.error(request, "Published examinations cannot be edited.")
+                return redirect("staff:exam_detail", id=exam.id)
+            schedule = get_object_or_404(ExamSchedule, id=request.POST.get("schedule_id"), examination=exam)
+            form = ExamScheduleForm(request.POST, instance=schedule, examination=exam)
+            if form.is_valid():
+                updated = form.save()
+                messages.success(request, f"Updated exam session for {updated.subject.code}.")
+                return redirect("staff:exam_detail", id=exam.id)
+            return self._render_detail(request, exam, schedule_form=form, show_schedule_modal=True)
+
+        if exam.status == Examination.Status.PUBLISHED:
+            messages.error(request, "Cannot add sessions to a published examination.")
+            return redirect("staff:exam_detail", id=exam.id)
+
+        form = ExamScheduleForm(request.POST, examination=exam)
+        if form.is_valid():
+            schedule = form.save(commit=False)
+            schedule.examination = exam
+            schedule.save()
+            messages.success(request, f"Added exam session for {schedule.subject.code}.")
+            return redirect("staff:exam_detail", id=exam.id)
+
+        return self._render_detail(request, exam, schedule_form=form, show_schedule_modal=True)
 
 
 class ExamToggleStatusView(StaffRequiredMixin, View):
@@ -6875,3 +7086,61 @@ class StaffDeviceStatusReportCSVView(StaffRequiredMixin, View):
                 d.last_occupancy,
             ])
         return response
+
+
+class StaffProfileView(StaffRequiredMixin, View):
+    """Manage the signed-in Staff user's profile, password, and centralized CollegeProfile."""
+
+    template_name = "staff/settings/profile.html"
+
+    def _render(self, request, profile_form=None, password_form=None, college_form=None):
+        from django.contrib.auth.forms import PasswordChangeForm
+        from accounts.models import CollegeProfile
+        from .forms import StaffProfileForm, CollegeProfileForm
+
+        college = CollegeProfile.load()
+        return render(
+            request,
+            self.template_name,
+            {
+                "profile_form": profile_form or StaffProfileForm(instance=request.user),
+                "password_form": password_form or PasswordChangeForm(request.user),
+                "college_form": college_form or CollegeProfileForm(instance=college),
+                "college": college,
+            },
+        )
+
+    def get(self, request, *args, **kwargs):
+        return self._render(request)
+
+    def post(self, request, *args, **kwargs):
+        from django.contrib.auth import update_session_auth_hash
+        from django.contrib.auth.forms import PasswordChangeForm
+        from accounts.models import CollegeProfile
+        from .forms import StaffProfileForm, CollegeProfileForm
+
+        section = (request.POST.get("section") or "staff").strip().lower()
+        if section == "college":
+            college = CollegeProfile.load()
+            form = CollegeProfileForm(request.POST, request.FILES, instance=college)
+            if form.is_valid():
+                form.save()
+                messages.success(request, "College profile updated successfully.")
+                return redirect("staff:profile")
+            return self._render(request, college_form=form)
+
+        if section == "password":
+            form = PasswordChangeForm(request.user, request.POST)
+            if form.is_valid():
+                user = form.save()
+                update_session_auth_hash(request, user)
+                messages.success(request, "Password changed successfully.")
+                return redirect("staff:profile")
+            return self._render(request, password_form=form)
+
+        form = StaffProfileForm(request.POST, request.FILES, instance=request.user)
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Profile updated successfully.")
+            return redirect("staff:profile")
+        return self._render(request, profile_form=form)

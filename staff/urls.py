@@ -1,13 +1,11 @@
 from django.urls import path
 from .views import (
-    AcademicDepartmentCreateView,
-    AcademicDepartmentEditView,
-    AcademicDepartmentListView,
     AcademicDivisionCreateView,
     AcademicDivisionEditView,
     AcademicDivisionListView,
     AcademicMonitoringView,
     StaffMarksManageView,
+    StaffProfileView,
     AcademicProgramCreateView,
     AcademicProgramEditView,
     AcademicProgramListView,
@@ -131,9 +129,6 @@ urlpatterns = [
     path("resources/laboratories/<uuid:id>/edit/", LaboratoryEditView.as_view(), name="laboratory_edit"),
 
     # Academic Management Routes
-    path("academic/departments/", AcademicDepartmentListView.as_view(), name="academic_departments"),
-    path("academic/departments/create/", AcademicDepartmentCreateView.as_view(), name="academic_department_create"),
-    path("academic/departments/<uuid:id>/edit/", AcademicDepartmentEditView.as_view(), name="academic_department_edit"),
 
     path("academic/programs/", AcademicProgramListView.as_view(), name="academic_programs"),
     path("academic/programs/create/", AcademicProgramCreateView.as_view(), name="academic_program_create"),
@@ -156,7 +151,6 @@ urlpatterns = [
     path("academic/subjects/<uuid:id>/edit/", AcademicSubjectEditView.as_view(), name="academic_subject_edit"),
 
     # Guided Academic Structure Wizard Flow
-    path("academic/departments/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="department"), name="academic_department_delete"),
     path("academic/programs/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="program"), name="academic_program_delete"),
     path("academic/semesters/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="semester"), name="academic_semester_delete"),
     path("academic/divisions/<uuid:id>/delete/", AcademicSafeDeleteView.as_view(model_key="division"), name="academic_division_delete"),
@@ -198,6 +192,7 @@ urlpatterns = [
     path("rescheduling/", ReschedulingManageView.as_view(), name="rescheduling"),
     path("academic/monitoring/", AcademicMonitoringView.as_view(), name="academic_monitoring"),
     path("academic/marks/", StaffMarksManageView.as_view(), name="marks_manage"),
+    path("settings/profile/", StaffProfileView.as_view(), name="profile"),
     path("notifications/", StaffNotificationListView.as_view(), name="notifications"),
     path("notifications/<uuid:id>/open/", StaffNotificationOpenView.as_view(), name="notification_open"),
     path("hardware/", StaffHardwareMonitoringView.as_view(), name="hardware_monitoring"),
