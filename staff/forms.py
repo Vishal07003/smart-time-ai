@@ -6,7 +6,6 @@ from django.db import transaction
 
 from academics.models import (
     Classroom,
-    Department,
     Division,
     Examination,
     ExamSchedule,
@@ -216,6 +215,9 @@ class StaffLoginForm(forms.Form):
 
         return cleaned_data
 
+    def get_user(self):
+        return self.user_cache
+
     def save(self):
         data = self.cleaned_data
         status = data.get("status", TeacherProfile.Status.ACTIVE)
@@ -235,7 +237,6 @@ class StaffLoginForm(forms.Form):
             teacher = TeacherProfile.objects.create(
                 user=user,
                 employee_code=data["employee_code"],
-                department=data["department"],
                 joining_date=data.get("joining_date"),
                 max_periods_per_day=data.get("max_periods_per_day"),
                 max_periods_per_week=data.get("max_periods_per_week"),
@@ -335,17 +336,6 @@ class TeacherCreateForm(forms.Form):
             attrs={
                 "class": "w-full px-3.5 py-2.5 text-xs text-slate-500 border border-slate-200 rounded-xl bg-slate-100 font-mono cursor-not-allowed",
                 "readonly": True,
-            }
-        ),
-    )
-    department = forms.ModelChoiceField(
-        label="Department",
-        queryset=Department.objects.all().order_by("name"),
-        required=True,
-        empty_label="Select Department",
-        widget=forms.Select(
-            attrs={
-                "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white",
             }
         ),
     )
@@ -471,7 +461,6 @@ class TeacherCreateForm(forms.Form):
             teacher = TeacherProfile.objects.create(
                 user=user,
                 employee_code=data["employee_code"],
-                department=data["department"],
                 joining_date=data.get("joining_date"),
                 max_periods_per_day=data.get("max_periods_per_day"),
                 max_periods_per_week=data.get("max_periods_per_week"),
@@ -540,16 +529,6 @@ class TeacherEditForm(forms.Form):
             }
         ),
     )
-    department = forms.ModelChoiceField(
-        label="Department",
-        queryset=Department.objects.all().order_by("name"),
-        required=True,
-        widget=forms.Select(
-            attrs={
-                "class": "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white",
-            }
-        ),
-    )
     joining_date = forms.DateField(
         label="Joining Date (Optional)",
         required=False,
@@ -600,7 +579,6 @@ class TeacherEditForm(forms.Form):
                 "email": self.user.email,
                 "phone": self.user.phone,
                 "employee_code": self.teacher.employee_code,
-                "department": self.teacher.department_id,
                 "joining_date": self.teacher.joining_date,
                 "max_periods_per_day": self.teacher.max_periods_per_day,
                 "max_periods_per_week": self.teacher.max_periods_per_week,
@@ -635,7 +613,6 @@ class TeacherEditForm(forms.Form):
             user.is_active = status == TeacherProfile.Status.ACTIVE
             user.save()
 
-            self.teacher.department = data["department"]
             self.teacher.joining_date = data.get("joining_date")
             self.teacher.max_periods_per_day = data.get("max_periods_per_day")
             self.teacher.max_periods_per_week = data.get("max_periods_per_week")
@@ -1119,52 +1096,6 @@ class StudentEditForm(forms.Form):
 
 
 
-class DepartmentForm(forms.ModelForm):
-    """
-    Form for creating and editing Academic Departments.
-    Uses existing Department model (fields: name, code).
-    """
-
-    class Meta:
-        model = Department
-        fields = ["name", "code"]
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400"
-
-        self.fields["name"].widget = forms.TextInput(
-            attrs={
-                "class": input_classes,
-                "placeholder": "e.g. Computer Science and Engineering",
-            }
-        )
-        self.fields["code"].widget = forms.TextInput(
-            attrs={
-                "class": input_classes,
-                "placeholder": "e.g. CSE",
-            }
-        )
-
-    def clean_name(self):
-        name = self.cleaned_data.get("name", "").strip()
-        if not name:
-            raise forms.ValidationError("Department name is required.")
-        return name
-
-    def clean_code(self):
-        code = self.cleaned_data.get("code", "").strip().upper()
-        if not code:
-            raise forms.ValidationError("Department code is required.")
-        qs = Department.objects.filter(code__iexact=code)
-        if self.instance and self.instance.pk:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise forms.ValidationError("A department with this code already exists.")
-        return code
-
-
 class ProgramForm(forms.ModelForm):
     """
     Form for creating and editing Academic Programs.
@@ -1172,7 +1103,7 @@ class ProgramForm(forms.ModelForm):
 
     class Meta:
         model = Program
-        fields = ["department", "name", "code", "duration_years"]
+        fields = ["name", "code", "duration_years"]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1180,9 +1111,6 @@ class ProgramForm(forms.ModelForm):
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400"
         select_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
 
-        self.fields["department"].queryset = Department.objects.all().order_by("name")
-        self.fields["department"].widget.attrs.update({"class": select_classes})
-        self.fields["department"].empty_label = "Select department..."
 
         self.fields["name"].widget = forms.TextInput(
             attrs={
@@ -1245,7 +1173,7 @@ class SemesterForm(forms.ModelForm):
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400"
         select_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
 
-        self.fields["program"].queryset = Program.objects.select_related("department").all().order_by("name")
+        self.fields["program"].queryset = Program.objects.all().order_by("name")
         self.fields["program"].widget.attrs.update({"class": select_classes})
         self.fields["program"].empty_label = "Select program..."
 
@@ -1405,7 +1333,7 @@ class SubjectForm(forms.ModelForm):
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400"
         select_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
 
-        self.fields["program"].queryset = Program.objects.select_related("department").all().order_by("name")
+        self.fields["program"].queryset = Program.objects.all().order_by("name")
         self.fields["program"].widget.attrs.update({"class": select_classes})
         self.fields["program"].empty_label = "Select program..."
 
@@ -1548,7 +1476,7 @@ class TeacherSubjectForm(forms.ModelForm):
         select_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white"
         input_classes = "w-full px-3.5 py-2.5 text-sm text-slate-900 border border-slate-300 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 outline-none transition duration-150 bg-white placeholder-slate-400"
 
-        self.fields["subject"].queryset = Subject.objects.select_related("program", "program__department").all().order_by("code")
+        self.fields["subject"].queryset = Subject.objects.select_related("program").all().order_by("code")
         self.fields["subject"].widget.attrs.update({"class": select_classes})
         self.fields["subject"].empty_label = "Select Subject..."
 
@@ -2103,6 +2031,9 @@ class TimetableSlotForm(forms.ModelForm):
 
         self.fields["classroom"].required = False
         self.fields["laboratory"].required = False
+        time_formats = ["%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p"]
+        self.fields["start_time"].input_formats = time_formats
+        self.fields["end_time"].input_formats = time_formats
 
         if self.timetable:
             # Scope division to timetable semester
@@ -2113,7 +2044,7 @@ class TimetableSlotForm(forms.ModelForm):
             self.fields["division"].queryset = Division.objects.select_related("semester").all()
             self.fields["subject"].queryset = Subject.objects.select_related("program").all()
 
-        self.fields["teacher"].queryset = TeacherProfile.objects.select_related("user", "department").filter(user__is_active=True).order_by("user__first_name", "user__last_name")
+        self.fields["teacher"].queryset = TeacherProfile.objects.select_related("user").filter(user__is_active=True).order_by("user__first_name", "user__last_name")
         self.fields["classroom"].queryset = Classroom.objects.filter(status=Classroom.Status.AVAILABLE).order_by("building", "room_number")
         self.fields["laboratory"].queryset = Laboratory.objects.filter(status=Laboratory.Status.AVAILABLE).order_by("building", "lab_number")
 
@@ -2323,6 +2254,9 @@ class ExamScheduleForm(forms.ModelForm):
             ).order_by("code")
         self.fields["classroom"].required = False
         self.fields["laboratory"].required = False
+        time_formats = ["%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p"]
+        self.fields["start_time"].input_formats = time_formats
+        self.fields["end_time"].input_formats = time_formats
 
     def clean(self):
         cleaned = super().clean()
@@ -2393,3 +2327,59 @@ class ExamScheduleForm(forms.ModelForm):
 
 
 
+
+
+class StaffProfileForm(forms.ModelForm):
+    class Meta:
+        model = User
+        fields = ["first_name", "last_name", "email", "phone", "designation", "username", "profile_photo"]
+        widgets = {
+            "first_name": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "last_name": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "email": forms.EmailInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "phone": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "designation": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white", "placeholder": "e.g. Academic Coordinator"}),
+            "username": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "profile_photo": forms.ClearableFileInput(attrs={"class": "w-full text-xs text-slate-600", "accept": ".png,.jpg,.jpeg,.webp"}),
+        }
+
+    def clean_profile_photo(self):
+        from accounts.models import validate_image_upload
+        photo = self.cleaned_data.get("profile_photo")
+        if photo:
+            validate_image_upload(photo)
+        return photo
+
+
+class CollegeProfileForm(forms.ModelForm):
+    class Meta:
+        from accounts.models import CollegeProfile
+        model = CollegeProfile
+        fields = [
+            "official_name",
+            "logo",
+            "university_name",
+            "college_code",
+            "address",
+            "contact_number",
+            "official_email",
+            "website",
+            "principal_name",
+            "accreditation_details",
+            "seal_signature",
+            "marksheet_footer",
+        ]
+        widgets = {
+            "official_name": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "logo": forms.ClearableFileInput(attrs={"class": "w-full text-xs text-slate-600", "accept": ".png,.jpg,.jpeg,.webp"}),
+            "university_name": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "college_code": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "address": forms.Textarea(attrs={"rows": 2, "class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "contact_number": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "official_email": forms.EmailInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "website": forms.URLInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "principal_name": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "accreditation_details": forms.TextInput(attrs={"class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+            "seal_signature": forms.ClearableFileInput(attrs={"class": "w-full text-xs text-slate-600", "accept": ".png,.jpg,.jpeg,.webp"}),
+            "marksheet_footer": forms.Textarea(attrs={"rows": 2, "class": "w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl bg-white"}),
+        }
