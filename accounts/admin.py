@@ -118,7 +118,6 @@ class TeacherProfileAdmin(admin.ModelAdmin):
         "employee_code",
         "get_username",
         "get_full_name",
-        "department",
         "designation",
         "status",
         "joining_date",
@@ -126,7 +125,6 @@ class TeacherProfileAdmin(admin.ModelAdmin):
     )
     list_filter = (
         "status",
-        "department",
         "designation",
     )
     search_fields = (
