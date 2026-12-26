@@ -34,7 +34,7 @@
                     {% if is_edit %}Edit Program: {{ program.name }}{% else %}Create New Academic Program{% endif %}
                 </h2>
                 <p class="text-xs text-slate-500 mt-0.5">
-                    {% if is_edit %}Update degree name, code, duration or departmental affiliation.{% else %}Register a new academic program into the institutional timetable hierarchy.{% endif %}
+                    {% if is_edit %}Update degree name, code, or duration.{% else %}Register a new academic program into the institutional timetable hierarchy.{% endif %}
                 </p>
             </div>
         </div>
@@ -57,17 +57,6 @@
             {% endif %}
 
             <div class="space-y-4">
-                <!-- Department Selection -->
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">
-                        Department <span class="text-rose-500">*</span>
-                    </label>
-                    {{ form.department }}
-                    {% if form.department.errors %}
-                        <p class="text-[11px] text-rose-600 mt-1 font-medium">{{ form.department.errors.0 }}</p>
-                    {% endif %}
-                    <p class="text-[11px] text-slate-400 mt-1">Academic department offering this program curriculum.</p>
-                </div>
 
                 <!-- Program Name -->
                 <div>
