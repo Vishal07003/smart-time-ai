@@ -117,6 +117,20 @@ class User(AbstractUser):
         help_text="Optional 10-digit Indian mobile number starting with 6, 7, 8, or 9.",
     )
 
+    designation = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Optional staff designation (e.g. Academic Coordinator).",
+    )
+
+    profile_photo = models.FileField(
+        upload_to="profiles/avatars/",
+        blank=True,
+        null=True,
+        help_text="Optional profile image (PNG, JPG, JPEG, or WEBP, max 2 MB).",
+    )
+
     email_verified = models.BooleanField(
         default=True,
         help_text="Designates whether the user has verified their email address.",
@@ -282,12 +296,6 @@ class TeacherProfile(models.Model):
         unique=True,
         help_text="Unique employee code for the teacher",
     )
-    department = models.ForeignKey(
-        "academics.Department",
-        on_delete=models.PROTECT,
-        related_name="teachers",
-        help_text="Department to which teacher belongs",
-    )
     designation = models.CharField(
         max_length=100,
         help_text="Designation (e.g. Professor, Assistant Professor, Lecturer)",
@@ -451,3 +459,64 @@ class StudentProfile(models.Model):
         if self.roll_number:
             self.roll_number = str(self.roll_number).strip()
         super().save(*args, **kwargs)
+
+
+def validate_image_upload(value):
+    """Validate uploaded image extension and max size (2 MB) without requiring Pillow."""
+    import os
+
+    if not value:
+        return
+    ext = os.path.splitext(getattr(value, "name", "") or "")[1].lower()
+    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise ValidationError("Only PNG, JPG, JPEG, and WEBP images are allowed.")
+    size = getattr(value, "size", 0) or 0
+    if size > 2 * 1024 * 1024:
+        raise ValidationError("Image file size must not exceed 2 MB.")
+
+
+class CollegeProfile(models.Model):
+    """
+    Singleton institution profile used across official marksheets, reports,
+    and examination documents. Only Staff may modify this record.
+    """
+
+    official_name = models.CharField(max_length=200, blank=True, default="")
+    logo = models.FileField(
+        upload_to="college/logos/",
+        blank=True,
+        null=True,
+        validators=[validate_image_upload],
+    )
+    university_name = models.CharField(max_length=200, blank=True, default="")
+    college_code = models.CharField(max_length=50, blank=True, default="")
+    address = models.TextField(blank=True, default="")
+    contact_number = models.CharField(max_length=30, blank=True, default="")
+    official_email = models.EmailField(max_length=254, blank=True, default="")
+    website = models.URLField(max_length=254, blank=True, default="")
+    principal_name = models.CharField(max_length=150, blank=True, default="")
+    accreditation_details = models.CharField(max_length=255, blank=True, default="")
+    seal_signature = models.FileField(
+        upload_to="college/seals/",
+        blank=True,
+        null=True,
+        validators=[validate_image_upload],
+    )
+    marksheet_footer = models.TextField(blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "College Profile"
+        verbose_name_plural = "College Profile"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def __str__(self):
+        return self.official_name or "College Profile"
