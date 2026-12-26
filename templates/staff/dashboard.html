@@ -128,10 +128,10 @@
                         {% for cls in today.classes|slice:":8" %}
                         <tr>
                             <td class="py-2.5 pr-3 whitespace-nowrap text-slate-600">{{ cls.start_time }}–{{ cls.end_time }}</td>
-                            <td class="py-2.5 pr-3 font-semibold text-slate-900">{{ cls.subject.name|default:cls.subject }}</td>
-                            <td class="py-2.5 pr-3 text-slate-600">{{ cls.division.name|default:cls.division|default:"—" }}</td>
-                            <td class="py-2.5 pr-3 text-slate-700">{{ cls.teacher.name|default:cls.teacher|default:"—" }}</td>
-                            <td class="py-2.5 pr-3 text-slate-600">{{ cls.classroom.name|default:cls.laboratory.name|default:cls.room|default:"—" }}</td>
+                            <td class="py-2.5 pr-3 font-semibold text-slate-900">{% if cls.subject %}{{ cls.subject.name|default:cls.subject }}{% else %}Subject not assigned{% endif %}</td>
+                            <td class="py-2.5 pr-3 text-slate-600">{% if cls.division %}{{ cls.division.name|default:cls.division }}{% else %}—{% endif %}</td>
+                            <td class="py-2.5 pr-3 text-slate-700">{% if cls.teacher %}{{ cls.teacher.name|default:cls.teacher }}{% else %}—{% endif %}</td>
+                            <td class="py-2.5 pr-3 text-slate-600">{% if cls.classroom %}{{ cls.classroom.name|default:cls.classroom }}{% elif cls.laboratory %}{{ cls.laboratory.name|default:cls.laboratory }}{% elif cls.room %}{{ cls.room }}{% else %}—{% endif %}</td>
                             <td class="py-2.5">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700">{{ cls.status|default:"SCHEDULED" }}</span>
                             </td>
