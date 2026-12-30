@@ -506,6 +506,11 @@ document.addEventListener('DOMContentLoaded', function () {
     var banner = document.getElementById('dndStatusBanner');
 
     function showBanner(msg, isError) {
+        if (typeof window.showToast === 'function') {
+            window.showToast(msg, isError ? 'error' : 'success');
+            if (banner) banner.className = 'hidden';
+            return;
+        }
         if (!banner) return;
         banner.textContent = msg;
         banner.className = isError
