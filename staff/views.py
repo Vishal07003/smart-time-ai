@@ -7144,3 +7144,22 @@ class StaffProfileView(StaffRequiredMixin, View):
             messages.success(request, "Profile updated successfully.")
             return redirect("staff:profile")
         return self._render(request, profile_form=form)
+
+
+class StaffAIAnalyzeView(StaffRequiredMixin, View):
+    """Staff-only JSON endpoint returning verified metrics + optional Gemini insights."""
+
+    def post(self, request, *args, **kwargs):
+        import json as json_lib
+        from academics.services.staff_ai_service import analyze_staff_metrics
+
+        try:
+            body = json_lib.loads(request.body.decode("utf-8") or "{}")
+            question = str(body.get("question") or "").strip()[:500]
+            context = str(body.get("context") or "").strip()[:120]
+        except (ValueError, UnicodeDecodeError):
+            question = (request.POST.get("question") or "").strip()[:500]
+            context = (request.POST.get("context") or "").strip()[:120]
+
+        result = analyze_staff_metrics(question=question, context=context)
+        return JsonResponse(result)

@@ -157,21 +157,14 @@ class StudentDashboardService:
         current_day_name = now.strftime("%A").upper()
         current_time = now.time()
 
-        # Batch filter condition
-        if batch:
-            batch_filter = Q(batch=batch) | Q(batch__isnull=True)
-        else:
-            batch_filter = Q(batch__isnull=True)
-
         if division:
-            # 1. TODAY'S CLASSES FOR AUTHENTICATED STUDENT'S DIVISION & BATCH
+            # 1. TODAY'S CLASSES FOR AUTHENTICATED STUDENT'S DIVISION
             today_slots_qs = (
                 TimetableSlot.objects.filter(
                     timetable__status=Timetable.Status.PUBLISHED,
                     division=division,
                     day=current_day_name,
                 )
-                .filter(batch_filter)
                 .exclude(status=TimetableSlot.Status.CANCELLED)
                 .select_related(
                     "timetable",
@@ -197,7 +190,6 @@ class StudentDashboardService:
                     timetable__status=Timetable.Status.PUBLISHED,
                     division=division,
                 )
-                .filter(batch_filter)
                 .exclude(status=TimetableSlot.Status.CANCELLED)
                 .select_related(
                     "timetable",
@@ -283,7 +275,6 @@ class StudentDashboardService:
                     "original_slot",
                     "original_slot__subject",
                     "original_slot__division",
-                    "original_slot__batch",
                     "original_slot__classroom",
                     "original_slot__laboratory",
                     "original_slot__teacher",

@@ -28,7 +28,7 @@ class TeacherListCreateView(APIView):
     permission_classes = [IsAuthenticated, IsStaffRole]
 
     def get(self, request):
-        teachers = TeacherProfile.objects.select_related("user", "department").all()
+        teachers = TeacherProfile.objects.select_related("user").all()
         serializer = TeacherProfileSerializer(teachers, many=True)
         return Response(
             {
@@ -65,7 +65,7 @@ class TeacherDetailView(APIView):
 
     def get_object(self, pk):
         return get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"),
+            TeacherProfile.objects.select_related("user"),
             pk=pk,
         )
 
@@ -138,7 +138,7 @@ class TeacherMeView(APIView):
 
     def get_object(self, request):
         return get_object_or_404(
-            TeacherProfile.objects.select_related("user", "department"),
+            TeacherProfile.objects.select_related("user"),
             user=request.user,
         )
 

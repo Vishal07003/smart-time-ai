@@ -107,13 +107,22 @@ class StudentVerifyEmailView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        return Response(
-            {
-                "success": True,
-                "message": message,
-            },
-            status=status.HTTP_200_OK,
-        )
+        from .models import User
+        from .validators import normalize_email
+
+        user = User.objects.filter(
+            email__iexact=normalize_email(email),
+            role=User.Role.STUDENT,
+        ).first()
+        payload = {
+            "success": True,
+            "message": message,
+        }
+        if user and user.is_active and user.email_verified:
+            payload["user"] = UserSerializer(user).data
+            payload["tokens"] = LoginSerializer.get_tokens_for_user(user)
+
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class StudentResendOTPView(APIView):

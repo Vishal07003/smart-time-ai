@@ -2,7 +2,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
 
-from academics.models import Department, Division
+from academics.models import Division
 from .models import StudentProfile, TeacherProfile, User
 from .serializers import UserSerializer
 from .validators import (
@@ -23,8 +23,6 @@ class TeacherProfileSerializer(serializers.ModelSerializer):
     """
 
     user = UserSerializer(read_only=True)
-    department_name = serializers.CharField(source="department.name", read_only=True)
-    department_code = serializers.CharField(source="department.code", read_only=True)
 
     class Meta:
         model = TeacherProfile
@@ -32,9 +30,6 @@ class TeacherProfileSerializer(serializers.ModelSerializer):
             "id",
             "user",
             "employee_code",
-            "department",
-            "department_name",
-            "department_code",
             "designation",
             "joining_date",
             "status",
@@ -91,10 +86,6 @@ class TeacherProfileCreateSerializer(serializers.Serializer):
     )
 
     employee_code = serializers.CharField(required=True, max_length=30)
-    department = serializers.PrimaryKeyRelatedField(
-        queryset=Department.objects.all(),
-        required=True,
-    )
     designation = serializers.CharField(required=True, max_length=100)
     joining_date = serializers.DateField(required=False, allow_null=True, default=None)
     status = serializers.ChoiceField(
@@ -171,7 +162,6 @@ class TeacherProfileCreateSerializer(serializers.Serializer):
             teacher = TeacherProfile.objects.create(
                 user=user,
                 employee_code=validated_data["employee_code"],
-                department=validated_data["department"],
                 designation=validated_data["designation"],
                 joining_date=validated_data.get("joining_date"),
                 status=validated_data.get("status", TeacherProfile.Status.ACTIVE),
@@ -209,7 +199,6 @@ class TeacherProfileUpdateSerializer(serializers.ModelSerializer):
         model = TeacherProfile
         fields = [
             "employee_code",
-            "department",
             "designation",
             "joining_date",
             "status",

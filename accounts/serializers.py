@@ -209,6 +209,11 @@ class StudentRegisterSerializer(serializers.Serializer):
         required=True,
         validators=[validate_username_custom],
     )
+    full_name = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=150,
+    )
     email = serializers.CharField(
         required=True,
         validators=[validate_email_custom],
@@ -263,11 +268,18 @@ class StudentRegisterSerializer(serializers.Serializer):
         return attrs
 
     def create(self, validated_data):
+        full_name = (validated_data.get("full_name") or "").strip()
+        name_parts = full_name.split(None, 1) if full_name else []
+        first_name = name_parts[0] if len(name_parts) >= 1 else ""
+        last_name = name_parts[1] if len(name_parts) == 2 else ""
+
         with transaction.atomic():
             user = User.objects.create_user(
                 username=validated_data["username"],
                 email=validated_data["email"],
                 password=validated_data["password"],
+                first_name=first_name,
+                last_name=last_name,
                 role=User.Role.STUDENT,
                 email_verified=False,
                 is_active=False,

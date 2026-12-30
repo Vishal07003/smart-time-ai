@@ -53,6 +53,8 @@ def get_llm_config() -> Optional[LLMConfig]:
     ollama_url = _get_setting("OLLAMA_BASE_URL")
     api_base = _get_setting("LLM_API_BASE") or _get_setting("OPENAI_API_BASE")
     api_key = _get_setting("LLM_API_KEY") or _get_setting("OPENAI_API_KEY")
+    gemini_key = _get_setting("GEMINI_API_KEY")
+    gemini_model = _get_setting("GEMINI_MODEL")
     model = _get_setting("LLM_MODEL")
     timeout_raw = _get_setting("LLM_TIMEOUT_SECONDS", "30")
     try:
@@ -61,12 +63,25 @@ def get_llm_config() -> Optional[LLMConfig]:
         timeout = 30.0
 
     if not provider:
-        if api_base:
+        if gemini_key:
+            provider = "gemini"
+        elif api_base:
             provider = "openai_compatible"
         elif ollama_url:
             provider = "ollama"
         else:
             return None
+
+    if provider == "gemini":
+        if not gemini_key:
+            return None
+        return LLMConfig(
+            provider="gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model=gemini_model or model or "gemini-2.0-flash",
+            api_key=gemini_key,
+            timeout_seconds=timeout,
+        )
 
     if provider == "ollama":
         base_url = (ollama_url or api_base or "http://localhost:11434").rstrip("/")
@@ -128,34 +143,48 @@ def call_llm_json(
         raise LLMProviderError("No LLM provider is configured.", retryable=False)
 
     headers: Dict[str, str] = {"Content-Type": "application/json"}
-    if cfg.api_key:
-        headers["Authorization"] = f"Bearer {cfg.api_key}"
-
-    if cfg.provider == "ollama":
-        url = f"{cfg.base_url}/api/chat"
+    if cfg.provider == "gemini":
+        if not cfg.api_key:
+            raise LLMProviderError("GEMINI_API_KEY is not configured.", retryable=False)
+        headers["x-goog-api-key"] = cfg.api_key
+        url = f"{cfg.base_url}/models/{cfg.model}:generateContent"
         payload: Dict[str, Any] = {
-            "model": cfg.model,
-            "stream": False,
-            "format": "json",
-            "options": {"temperature": 0.1},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+            },
         }
     else:
-        url = f"{cfg.base_url}/v1/chat/completions"
-        if cfg.base_url.endswith("/v1"):
-            url = f"{cfg.base_url}/chat/completions"
-        payload = {
-            "model": cfg.model,
-            "temperature": 0.1,
-            "response_format": {"type": "json_object"},
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
+        if cfg.api_key:
+            headers["Authorization"] = f"Bearer {cfg.api_key}"
+
+        if cfg.provider == "ollama":
+            url = f"{cfg.base_url}/api/chat"
+            payload = {
+                "model": cfg.model,
+                "stream": False,
+                "format": "json",
+                "options": {"temperature": 0.1},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
+        else:
+            url = f"{cfg.base_url}/v1/chat/completions"
+            if cfg.base_url.endswith("/v1"):
+                url = f"{cfg.base_url}/chat/completions"
+            payload = {
+                "model": cfg.model,
+                "temperature": 0.1,
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
 
     try:
         with httpx.Client(timeout=cfg.timeout_seconds) as client:
@@ -189,7 +218,9 @@ def call_llm_json(
         ) from exc
 
     try:
-        if cfg.provider == "ollama":
+        if cfg.provider == "gemini":
+            content = body["candidates"][0]["content"]["parts"][0]["text"]
+        elif cfg.provider == "ollama":
             content = body["message"]["content"]
         else:
             content = body["choices"][0]["message"]["content"]

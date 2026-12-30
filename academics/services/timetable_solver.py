@@ -678,6 +678,8 @@ class TimetableSolver:
             "division_gaps": [],
             "daily_load_balance": [],
             "natural_language_preferences": [],
+            "early_period": [],
+            "practical_distribution": [],
         }
         if self.config.max_practicals_per_day is not None and self.config.max_practicals_per_day >= 0:
             max_p = int(self.config.max_practicals_per_day)
@@ -764,9 +766,14 @@ class TimetableSolver:
                             if slot_k.end_time == slot_k1.start_time:
                                 vars_k = teacher_slot_vars.get((t_id, slot_k.slot_index), [])
                                 vars_k1 = teacher_slot_vars.get((t_id, slot_k1.slot_index), [])
-                                if vars_k and vars_k1:
+                                # Exclude same multi-period session variables so a single practical block
+                                # never penalizes itself as two consecutive teaching sessions.
+                                shared_idx = {v.Index() for v in vars_k} & {v.Index() for v in vars_k1}
+                                distinct_k = [v for v in vars_k if v.Index() not in shared_idx]
+                                distinct_k1 = [v for v in vars_k1 if v.Index() not in shared_idx]
+                                if distinct_k and distinct_k1:
                                     t_consec = model.NewBoolVar(f"t_consec_{t_id[:8]}_{day}_{k}")
-                                    model.Add(sum(vars_k) + sum(vars_k1) <= 1 + t_consec)
+                                    model.Add(sum(distinct_k) + sum(distinct_k1) <= 1 + t_consec)
                                     term = t_consec * opt.teacher_consecutive_weight
                                     penalties.append(term)
                                     penalty_terms["teacher_consecutive_classes"].append(term)
@@ -853,7 +860,7 @@ class TimetableSolver:
                             if pref.target_id and s.subject_id != pref.target_id:
                                 match_session = False
                         elif pref.constraint_type == "DIVISION_TIME_RESTRICTION":
-                            if getattr(pref, "is_hard", False):
+                            if getattr(pref, "is_hard", False) or getattr(pref, "preferred_days", None):
                                 continue
                             if pref.target_id and s.division_id != pref.target_id:
                                 match_session = False
@@ -1048,19 +1055,19 @@ class TimetableSolver:
                         if block_slots[0].day not in pref_prac_set:
                             penalties.append(x_var * 25)
 
-            # 9. Soft Morning Practical Preference & Lecture 11:00-16:00 Preference
+            # 9. Soft Morning Practical Preference
+            per_day_rank = {}
+            for _day, _d_slots in slots_by_day.items():
+                for _rank, _ts in enumerate(sorted(_d_slots, key=lambda x: x.start_time)):
+                    per_day_rank[_ts.slot_index] = _rank
             for s in sessions:
                 if s.session_type == "PRACTICAL":
                     for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
                         if _normalize_time_str(block_slots[0].start_time) >= "13:00:00":
                             penalties.append(x_var * 15)
-                        first_slot_idx = getattr(block_slots[0], "slot_index", 0)
-                        if first_slot_idx > 0:
-                            penalties.append(x_var * (first_slot_idx * 4))
-                elif s.session_type == "LECTURE":
-                    for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
-                        if _normalize_time_str(block_slots[0].start_time) < "11:00:00":
-                            penalties.append(x_var * 12)
+                        first_slot_rank = per_day_rank.get(getattr(block_slots[0], "slot_index", 0), 0)
+                        if first_slot_rank > 0:
+                            penalties.append(x_var * (first_slot_rank * 4))
 
             # 10. Soft Multi-Day DIVISION_TIME_RESTRICTION (Phase T29: PREFER)
             for pref in (self.config.custom_constraints or []):
@@ -1084,13 +1091,41 @@ class TimetableSolver:
                                 b_end = _normalize_time_str(block_slots[-1].end_time)
                                 time_ok = b_start >= p_start and b_end <= p_end
                             if not (day_ok and time_ok):
-                                penalties.append(x_var * 20)
+                                pref_weight = int(getattr(pref, "penalty_weight", None) or 25)
+                                term = x_var * pref_weight
+                                penalties.append(term)
+                                if "natural_language_preferences" in penalty_terms:
+                                    penalty_terms["natural_language_preferences"].append(term)
+
+            # Soft practical-day spread: discourage >1 practical session per division on the same day
+            if opt.enabled:
+                for d_id in divisions_by_id:
+                    for day in slots_by_day:
+                        p_vars = [
+                            x_var
+                            for s in sessions
+                            if s.session_type == "PRACTICAL" and s.division_id == d_id
+                            for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]
+                            if block_slots[0].day == day
+                        ]
+                        if len(p_vars) > 1:
+                            p_excess = model.NewIntVar(0, len(p_vars) - 1, f"prac_spread_{d_id[:6]}_{day[:3]}")
+                            model.Add(sum(p_vars) - 1 <= p_excess)
+                            p_term = p_excess * 15
+                            penalties.append(p_term)
+                            penalty_terms["practical_distribution"].append(p_term)
 
         if opt.enabled and not getattr(opt, "lexicographic", False):
+            per_day_rank = {}
+            for _day, _d_slots in slots_by_day.items():
+                for _rank, _ts in enumerate(sorted(_d_slots, key=lambda x: x.start_time)):
+                    per_day_rank[_ts.slot_index] = _rank
             for s in sessions:
                 for x_var, block_slots, _t_id, _r_id in session_var_map[s.id]:
-                    if block_slots[0].day == "SATURDAY":
-                        penalties.append(x_var * (1 + block_slots[-1].slot_index))
+                    rank = per_day_rank.get(block_slots[0].slot_index, 0)
+                    term = x_var * (1 + rank)
+                    penalties.append(term)
+                    penalty_terms["early_period"].append(term)
             model.Minimize(sum(penalties) + sum(soft_workload_penalties))
 
         # -------------------------------------------------------------
@@ -1127,9 +1162,10 @@ class TimetableSolver:
                 if (str(d_id), str(day).upper()) in zero_gap_set
             ] if zero_gap_set else []
             stages = [
-                ("compactness", locals().get("gap_penalty_terms", penalties)),
+                ("compactness", locals().get("gap_penalty_terms", [])),
                 ("zero_gap_preservation", zero_gap_terms),
                 ("stability", moved_terms),
+                ("natural_language_preferences", penalty_terms.get("natural_language_preferences", [])),
                 ("soft_preferences", penalties + soft_workload_penalties),
             ]
             solver_status = cp_model.UNKNOWN

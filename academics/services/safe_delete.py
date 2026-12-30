@@ -9,7 +9,6 @@ def check_academic_dependencies(obj):
     model_name = obj.__class__.__name__
 
     checks = {
-        "Department": [("programs", "program(s)"), ("teachers", "teacher(s)")],
         "Program": [("semesters", "semester(s)"), ("subjects", "subject(s)")],
         "Semester": [("divisions", "division(s)"), ("timetables", "timetable(s)"), ("examinations", "examination(s)")],
         "Division": [("students", "student(s)"), ("timetable_slots", "timetable slot(s)"), ("teacher_subjects", "teacher assignment(s)")],

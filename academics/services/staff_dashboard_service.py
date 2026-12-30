@@ -196,7 +196,7 @@ class StaffDashboardService:
             TeacherLeave.objects.filter(
                 status=TeacherLeave.Status.PENDING,
             )
-            .select_related("teacher", "teacher__user", "teacher__department")
+            .select_related("teacher", "teacher__user")
             .order_by("-created_at")[:15]
         )
         teacher_leaves_data = [
@@ -206,7 +206,6 @@ class StaffDashboardService:
                     "id": str(l.teacher.id),
                     "name": l.teacher.user.get_full_name() or l.teacher.user.username,
                     "employee_code": l.teacher.employee_code,
-                    "department": l.teacher.department.name if l.teacher.department else None,
                 },
                 "start_date": str(l.start_date),
                 "end_date": str(l.end_date),
