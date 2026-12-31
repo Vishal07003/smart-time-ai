@@ -6745,6 +6745,48 @@ class ExamToggleStatusView(StaffRequiredMixin, View):
                 return redirect("staff:exam_detail", id=exam.id)
             exam.status = Examination.Status.PUBLISHED
             exam.save(update_fields=["status", "updated_at"])
+
+            # Notify eligible active students in the examination's semester.
+            from django.db import transaction
+            from academics.models import Notification
+            from academics.services.fcm_service import FCMService
+            from accounts.models import StudentProfile
+
+            notif_title = "Examination Published"
+            notif_message = (
+                f"Examination schedule for '{exam.name}' "
+                f"(Semester {exam.semester.number}) is now published."
+            )
+            eligible_students = StudentProfile.objects.filter(
+                division__semester=exam.semester,
+                user__is_active=True,
+            ).select_related("user")
+
+            created_notifications = []
+            for student in eligible_students:
+                if not student.user:
+                    continue
+                already_sent = Notification.objects.filter(
+                    recipient=student.user,
+                    notification_type="EXAM_PUBLISHED",
+                    title=notif_title,
+                    message=notif_message,
+                ).exists()
+                if not already_sent:
+                    created_notifications.append(
+                        Notification.objects.create(
+                            recipient=student.user,
+                            title=notif_title,
+                            message=notif_message,
+                            notification_type="EXAM_PUBLISHED",
+                        )
+                    )
+
+            if created_notifications:
+                transaction.on_commit(
+                    lambda: FCMService.dispatch_notifications_push(created_notifications)
+                )
+
             messages.success(request, f"Examination '{exam.name}' published.")
         elif action == "withdraw":
             exam.status = Examination.Status.DRAFT
