@@ -7,6 +7,7 @@ from .views import (
     StaffMarksManageView,
     StaffAIAnalyzeView,
     StaffProfileView,
+    TeacherResetPasswordView,
     AcademicProgramCreateView,
     AcademicProgramEditView,
     AcademicProgramListView,
@@ -97,6 +98,7 @@ urlpatterns = [
     path("teachers/<uuid:id>/", TeacherDetailView.as_view(), name="teacher_detail"),
     path("teachers/<uuid:id>/edit/", TeacherEditView.as_view(), name="teacher_edit"),
     path("teachers/<uuid:id>/toggle-status/", TeacherToggleStatusView.as_view(), name="teacher_toggle_status"),
+    path("teachers/<uuid:id>/reset-password/", TeacherResetPasswordView.as_view(), name="teacher_reset_password"),
 
     # Teacher Operations: Subject Assignment, Availability, Leave
     path("teachers/<uuid:teacher_id>/subjects/assign/", TeacherSubjectAssignView.as_view(), name="teacher_subject_assign"),

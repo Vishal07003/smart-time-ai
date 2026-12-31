@@ -6797,6 +6797,70 @@ class ExamToggleStatusView(StaffRequiredMixin, View):
         return redirect("staff:exam_detail", id=exam.id)
 
 
+class TeacherResetPasswordView(StaffRequiredMixin, View):
+    """
+    POST /staff/teachers/<uuid:id>/reset-password/
+    Allows authorized Staff to trigger a secure password reset email for a Teacher.
+    Never exposes or generates plaintext temporary passwords, and never logs tokens.
+    """
+
+    def post(self, request, id):
+        from django.conf import settings as django_settings
+        from django.contrib.auth.tokens import default_token_generator
+        from django.core.mail import send_mail
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        teacher = get_object_or_404(
+            TeacherProfile.objects.select_related("user"),
+            id=id,
+        )
+        target_user = teacher.user
+        if not target_user or not target_user.email:
+            messages.error(request, "Cannot send password reset instructions: teacher has no registered email.")
+            return redirect("staff:teacher_detail", id=teacher.id)
+
+        uid = urlsafe_base64_encode(force_bytes(target_user.pk))
+        token = default_token_generator.make_token(target_user)
+
+        try:
+            send_mail(
+                subject="Password Reset Request - SMART-TIME AI",
+                message=(
+                    f"Hello {target_user.username},\n\n"
+                    f"An administrator initiated a password reset for your SMART-TIME AI account.\n"
+                    f"Use the following credentials to reset your password:\n"
+                    f"UID: {uid}\n"
+                    f"Token: {token}\n\n"
+                    f"If you did not expect this email, please contact your institution administrator."
+                ),
+                from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", "noreply@smarttime.ai"),
+                recipient_list=[target_user.email],
+                fail_silently=False,
+            )
+            logger.info(
+                "Staff password reset initiated by user_id=%s for teacher_id=%s",
+                request.user.id,
+                teacher.id,
+            )
+            messages.success(
+                request,
+                f"Password reset instructions have been sent to {target_user.email}.",
+            )
+        except Exception:
+            logger.warning(
+                "Staff password reset email failed for teacher_id=%s (initiated by user_id=%s)",
+                teacher.id,
+                request.user.id,
+            )
+            messages.error(
+                request,
+                "Could not send password reset email. Please check email server configuration.",
+            )
+
+        return redirect("staff:teacher_detail", id=teacher.id)
+
+
 class ExamScheduleCreateView(StaffRequiredMixin, View):
     template_name = "staff/timetables/exam_schedule_form.html"
 

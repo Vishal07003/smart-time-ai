@@ -14,6 +14,14 @@
             </svg>
             <span>Back to Teachers Directory</span>
         </a>
+        <form id="teacher-reset-pw-form" method="post" action="{% url 'staff:teacher_reset_password' teacher.id %}">
+            {% csrf_token %}
+            <button type="button"
+                onclick="window.openGlobalConfirmModal({title:'Reset Teacher Password',message:'Send secure password reset instructions to {{ teacher.user.email|escapejs }}?',confirmLabel:'Send Reset Email',onConfirm:function(){document.getElementById('teacher-reset-pw-form').submit();}})"
+                class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-700 transition">
+                Reset Password
+            </button>
+        </form>
     </div>
 
     <!-- Teacher Identity Banner Card -->
