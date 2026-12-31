@@ -225,7 +225,7 @@ class StudentDetailView(APIView):
 
     def get_object(self, pk):
         return get_object_or_404(
-            StudentProfile.objects.select_related("user", "division", "batch"),
+            StudentProfile.objects.select_related("user", "division"),
             pk=pk,
         )
 
@@ -298,7 +298,7 @@ class StudentMeView(APIView):
 
     def get_object(self, request):
         return get_object_or_404(
-            StudentProfile.objects.select_related("user", "division", "batch"),
+            StudentProfile.objects.select_related("user", "division"),
             user=request.user,
         )
 

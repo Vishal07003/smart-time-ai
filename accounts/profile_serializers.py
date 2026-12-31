@@ -347,7 +347,6 @@ class StudentProfileSerializer(serializers.ModelSerializer):
 
     user = UserSerializer(read_only=True)
     division_name = serializers.CharField(source="division.name", read_only=True)
-    batch_name = serializers.CharField(source="batch.name", read_only=True, default=None)
     semester_id = serializers.UUIDField(source="division.semester.id", read_only=True)
     semester_number = serializers.IntegerField(source="division.semester.number", read_only=True)
     program_id = serializers.UUIDField(source="division.semester.program.id", read_only=True)
@@ -363,8 +362,6 @@ class StudentProfileSerializer(serializers.ModelSerializer):
             "roll_number",
             "division",
             "division_name",
-            "batch",
-            "batch_name",
             "semester_id",
             "semester_number",
             "program_id",
