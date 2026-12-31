@@ -197,6 +197,12 @@ class AcademicResultsService:
 
         now = timezone.now()
         to_publish = list(marks_qs)
+        created_notifications = []
+
+        from django.db import transaction
+        from academics.models import Notification
+        from academics.services.fcm_service import FCMService
+
         for m in to_publish:
             old_status = m.status
             m.status = StudentMark.Status.PUBLISHED
@@ -212,6 +218,35 @@ class AcademicResultsService:
                 new_status=StudentMark.Status.PUBLISHED,
                 changed_by=user,
                 reason="Result published",
+            )
+
+            # Notify only the respective student; never include marks in push payload.
+            recipient_user = getattr(m.student, "user", None)
+            if recipient_user and getattr(recipient_user, "is_active", False):
+                notif_title = "Result Published"
+                notif_message = (
+                    f"Your result for {schedule.subject.name} "
+                    f"({schedule.examination.name}) is now published."
+                )
+                already_sent = Notification.objects.filter(
+                    recipient=recipient_user,
+                    notification_type="RESULT_PUBLISHED",
+                    title=notif_title,
+                    message=notif_message,
+                ).exists()
+                if not already_sent:
+                    created_notifications.append(
+                        Notification.objects.create(
+                            recipient=recipient_user,
+                            title=notif_title,
+                            message=notif_message,
+                            notification_type="RESULT_PUBLISHED",
+                        )
+                    )
+
+        if created_notifications:
+            transaction.on_commit(
+                lambda: FCMService.dispatch_notifications_push(created_notifications)
             )
         return len(to_publish)
 
