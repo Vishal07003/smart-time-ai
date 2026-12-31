@@ -1185,6 +1185,52 @@ class NotificationViewSet(viewsets.ReadOnlyModelViewSet):
         serializer = self.get_serializer(notification)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    def destroy(self, request, pk=None):
+        """
+        DELETE /api/v1/notifications/<id>/
+        Deletes only the authenticated user's own notification record.
+        Never deletes underlying academic records.
+        """
+        try:
+            notification = Notification.objects.get(pk=pk)
+        except (Notification.DoesNotExist, ValueError):
+            return Response(
+                {"detail": "Notification not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if notification.recipient != request.user:
+            return Response(
+                {"detail": "You do not have permission to delete this notification."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        notification.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=["delete"], url_path="clear-all")
+    def clear_all(self, request):
+        """
+        DELETE /api/v1/notifications/clear-all/
+        Deletes all notification records belonging to the authenticated user only.
+        """
+        deleted_count, _ = Notification.objects.filter(recipient=request.user).delete()
+        return Response({"deleted": deleted_count}, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], url_path="mark-all-read")
+    def mark_all_read(self, request):
+        """
+        POST /api/v1/notifications/mark-all-read/
+        Marks all unread notifications belonging to the authenticated user as read.
+        """
+        from django.utils import timezone
+
+        updated_count = Notification.objects.filter(
+            recipient=request.user,
+            is_read=False,
+        ).update(is_read=True, read_at=timezone.now())
+        return Response({"updated": updated_count}, status=status.HTTP_200_OK)
+
 
 class FCMDeviceRegisterView(APIView):
     """
