@@ -7,6 +7,7 @@ from .views import (
     StaffMarksManageView,
     StaffAIAnalyzeView,
     StaffProfileView,
+    StudentResetPasswordView,
     TeacherResetPasswordView,
     AcademicProgramCreateView,
     AcademicProgramEditView,
@@ -118,6 +119,7 @@ urlpatterns = [
     path("students/<uuid:id>/", StudentDetailView.as_view(), name="student_detail"),
     path("students/<uuid:id>/edit/", StudentEditView.as_view(), name="student_edit"),
     path("students/<uuid:id>/toggle-status/", StudentToggleStatusView.as_view(), name="student_toggle_status"),
+    path("students/<uuid:id>/reset-password/", StudentResetPasswordView.as_view(), name="student_reset_password"),
 
     # Resource Management: Classrooms
     path("resources/classrooms/", ClassroomListView.as_view(), name="classrooms"),

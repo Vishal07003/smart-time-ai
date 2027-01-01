@@ -399,6 +399,8 @@ class TeacherCreateView(StaffRequiredMixin, View):
             teacher = form.save()
             messages.success(request, "Teacher created successfully.")
             return redirect("staff:teacher_detail", id=teacher.id)
+
+
         return render(
             request,
             self.template_name,
@@ -497,6 +499,7 @@ class TeacherEditView(StaffRequiredMixin, View):
                         TeacherSubject.objects.filter(teacher=teacher).exclude(id__in=kept_ids).delete()
                 messages.success(request, "Teacher updated successfully.")
                 return redirect("staff:teacher_detail", id=teacher.id)
+
             except ValueError:
                 pass
 
@@ -652,6 +655,7 @@ class TeacherToggleStatusView(StaffRequiredMixin, View):
         ):
             return redirect(next_url)
         return redirect("staff:teacher_detail", id=teacher.id)
+
 
     def get(self, request, id, *args, **kwargs):
         messages.error(request, "Status change requires a valid POST request.")
@@ -2778,6 +2782,7 @@ class TeacherSubjectAssignView(StaffRequiredMixin, View):
                 f"Subject '{obj.subject.name}' ({obj.subject.code}) assigned to {teacher.user.get_full_name() or teacher.employee_code}.",
             )
             return redirect("staff:teacher_detail", id=teacher.id)
+
         return render(
             request,
             self.template_name,
@@ -2797,6 +2802,7 @@ class TeacherSubjectDeleteView(StaffRequiredMixin, View):
         assignment.delete()
         messages.success(request, f"Assignment for '{subj_name}' was successfully removed.")
         return redirect("staff:teacher_detail", id=teacher.id)
+
 
     def get(self, request, teacher_id, assignment_id, *args, **kwargs):
         return redirect("staff:teacher_detail", id=teacher_id)
@@ -6800,65 +6806,52 @@ class ExamToggleStatusView(StaffRequiredMixin, View):
 class TeacherResetPasswordView(StaffRequiredMixin, View):
     """
     POST /staff/teachers/<uuid:id>/reset-password/
-    Allows authorized Staff to trigger a secure password reset email for a Teacher.
-    Never exposes or generates plaintext temporary passwords, and never logs tokens.
+    Allows authorized Staff to set a new password for a Teacher account.
+    Validates with Django password validators and saves hashed via set_password().
+    Never stores plaintext passwords or logs passwords.
     """
 
     def post(self, request, id):
-        from django.conf import settings as django_settings
-        from django.contrib.auth.tokens import default_token_generator
-        from django.core.mail import send_mail
-        from django.utils.encoding import force_bytes
-        from django.utils.http import urlsafe_base64_encode
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
 
         teacher = get_object_or_404(
             TeacherProfile.objects.select_related("user"),
             id=id,
         )
         target_user = teacher.user
-        if not target_user or not target_user.email:
-            messages.error(request, "Cannot send password reset instructions: teacher has no registered email.")
+        if not target_user:
+            messages.error(request, "No linked user account found for this teacher.")
             return redirect("staff:teacher_detail", id=teacher.id)
 
-        uid = urlsafe_base64_encode(force_bytes(target_user.pk))
-        token = default_token_generator.make_token(target_user)
+        new_password = request.POST.get("new_password", "")
+        confirm_password = request.POST.get("confirm_password", "")
+
+        if not new_password or new_password != confirm_password:
+            messages.error(request, "Passwords do not match.")
+            return redirect("staff:teacher_detail", id=teacher.id)
 
         try:
-            send_mail(
-                subject="Password Reset Request - SMART-TIME AI",
-                message=(
-                    f"Hello {target_user.username},\n\n"
-                    f"An administrator initiated a password reset for your SMART-TIME AI account.\n"
-                    f"Use the following credentials to reset your password:\n"
-                    f"UID: {uid}\n"
-                    f"Token: {token}\n\n"
-                    f"If you did not expect this email, please contact your institution administrator."
-                ),
-                from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", "noreply@smarttime.ai"),
-                recipient_list=[target_user.email],
-                fail_silently=False,
-            )
-            logger.info(
-                "Staff password reset initiated by user_id=%s for teacher_id=%s",
-                request.user.id,
-                teacher.id,
-            )
-            messages.success(
-                request,
-                f"Password reset instructions have been sent to {target_user.email}.",
-            )
-        except Exception:
-            logger.warning(
-                "Staff password reset email failed for teacher_id=%s (initiated by user_id=%s)",
-                teacher.id,
-                request.user.id,
-            )
-            messages.error(
-                request,
-                "Could not send password reset email. Please check email server configuration.",
-            )
+            validate_password(new_password, user=target_user)
+        except DjangoValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+            return redirect("staff:teacher_detail", id=teacher.id)
 
+        target_user.set_password(new_password)
+        target_user.save(update_fields=["password"])
+        target_user.refresh_from_db(fields=["password"])
+        if not target_user.check_password(new_password):
+            messages.error(request, "Password verification failed after saving. Please try again.")
+            return redirect("staff:teacher_detail", id=teacher.id)
+
+        logger.info(
+            "Staff changed password by user_id=%s for teacher_id=%s",
+            request.user.id,
+            teacher.id,
+        )
+        messages.success(request, f"Password updated for {target_user.username}.")
         return redirect("staff:teacher_detail", id=teacher.id)
+
 
 
 class ExamScheduleCreateView(StaffRequiredMixin, View):
@@ -7269,3 +7262,53 @@ class StaffAIAnalyzeView(StaffRequiredMixin, View):
 
         result = analyze_staff_metrics(question=question, context=context)
         return JsonResponse(result)
+
+
+class StudentResetPasswordView(StaffRequiredMixin, View):
+    """
+    POST /staff/students/<uuid:id>/reset-password/
+    Allows authorized Staff to set a new password for a Student account.
+    Validates with Django password validators and saves hashed via set_password().
+    Never stores plaintext passwords or logs passwords.
+    """
+
+    def post(self, request, id):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        student = get_object_or_404(
+            StudentProfile.objects.select_related("user"),
+            id=id,
+        )
+        target_user = student.user
+        if not target_user:
+            messages.error(request, "No linked user account found for this student.")
+            return redirect("staff:student_detail", id=student.id)
+
+        new_password = request.POST.get("new_password", "")
+        confirm_password = request.POST.get("confirm_password", "")
+
+        if not new_password or new_password != confirm_password:
+            messages.error(request, "Passwords do not match.")
+            return redirect("staff:student_detail", id=student.id)
+
+        try:
+            validate_password(new_password, user=target_user)
+        except DjangoValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+            return redirect("staff:student_detail", id=student.id)
+
+        target_user.set_password(new_password)
+        target_user.save(update_fields=["password"])
+        target_user.refresh_from_db(fields=["password"])
+        if not target_user.check_password(new_password):
+            messages.error(request, "Password verification failed after saving. Please try again.")
+            return redirect("staff:student_detail", id=student.id)
+
+        logger.info(
+            "Staff changed password by user_id=%s for student_id=%s",
+            request.user.id,
+            student.id,
+        )
+        messages.success(request, f"Password updated for {target_user.username}.")
+        return redirect("staff:student_detail", id=student.id)
