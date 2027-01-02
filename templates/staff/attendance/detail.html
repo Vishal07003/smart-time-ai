@@ -15,7 +15,7 @@
                 {{ session.timetable_slot.subject.code }} — {{ session.timetable_slot.subject.name }}
             </h1>
             <p class="text-sm text-slate-500 mt-0.5">
-                {{ session.timetable_slot.division.semester.program.code }} • {{ session.timetable_slot.division.semester.name }} • Div {{ session.timetable_slot.division.name }}
+                {{ session.timetable_slot.division.semester.program.code }} • Semester {{ session.timetable_slot.division.semester.number }} • Div {{ session.timetable_slot.division.name }}
                 • {{ session.date|date:"M d, Y" }} ({{ session.timetable_slot.start_time|time:"H:i" }}–{{ session.timetable_slot.end_time|time:"H:i" }})
             </p>
         </div>
