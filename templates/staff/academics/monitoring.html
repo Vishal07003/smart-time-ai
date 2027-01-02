@@ -5,13 +5,15 @@
 {% block content %}
 <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-            <h1 class="text-lg font-bold text-slate-900">Academic Monitoring</h1>
-            <p class="text-xs text-slate-500 mt-0.5">Review examinations, student marks, results status, and audit history.</p>
+        <h1 class="text-xl font-bold text-slate-900 tracking-tight">Academic Monitoring</h1>
+        <div class="flex items-center gap-2">
+            <a href="{% url 'staff:attendance_dashboard' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition">
+                Attendance
+            </a>
+            <a href="{% url 'staff:marks_manage' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
+                Manage Marks
+            </a>
         </div>
-        <a href="{% url 'staff:marks_manage' %}" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition">
-            Manage Marks
-        </a>
     </div>
 
     <form method="get" class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -51,20 +53,57 @@
         </div>
     </form>
 
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
-            <p class="text-[11px] font-semibold uppercase text-slate-500">Passed</p>
-            <p class="text-2xl font-bold text-emerald-700 mt-1">{{ pass_count }}</p>
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Passed</p>
+            <p class="text-2xl font-bold text-emerald-600 mt-1">{{ pass_count }}</p>
         </div>
         <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
-            <p class="text-[11px] font-semibold uppercase text-slate-500">Failed</p>
-            <p class="text-2xl font-bold text-red-600 mt-1">{{ fail_count }}</p>
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Failed</p>
+            <p class="text-2xl font-bold text-rose-600 mt-1">{{ fail_count }}</p>
         </div>
         <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
-            <p class="text-[11px] font-semibold uppercase text-slate-500">Absent</p>
-            <p class="text-2xl font-bold text-amber-700 mt-1">{{ absent_count }}</p>
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Absent</p>
+            <p class="text-2xl font-bold text-amber-600 mt-1">{{ absent_count }}</p>
+        </div>
+        <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
+            <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Examinations</p>
+            <p class="text-2xl font-bold text-indigo-600 mt-1">{{ examinations|length }}</p>
         </div>
     </div>
+
+    <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
+        <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600">Result Distribution</h3>
+            <span id="monitoringTotalLabel" class="text-[11px] text-slate-400"></span>
+        </div>
+        <div id="monitoringDistBar" class="w-full h-3 rounded-full bg-slate-100 overflow-hidden flex"></div>
+        <div class="flex flex-wrap items-center gap-4 mt-2.5 text-[11px] text-slate-600">
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Passed ({{ pass_count }})</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Failed ({{ fail_count }})</span>
+            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>Absent ({{ absent_count }})</span>
+        </div>
+    </div>
+    <script>
+    (function() {
+        var pass = Number('{{ pass_count|default:0 }}') || 0;
+        var fail = Number('{{ fail_count|default:0 }}') || 0;
+        var absent = Number('{{ absent_count|default:0 }}') || 0;
+        var total = pass + fail + absent;
+        var label = document.getElementById('monitoringTotalLabel');
+        var bar = document.getElementById('monitoringDistBar');
+        if (!bar) return;
+        if (label) label.textContent = total + ' evaluated record' + (total === 1 ? '' : 's');
+        if (total <= 0) return;
+        var pPct = (pass / total) * 100;
+        var fPct = (fail / total) * 100;
+        var aPct = (absent / total) * 100;
+        bar.innerHTML =
+            '<div style="width:' + pPct + '%" class="h-full bg-emerald-500" title="Passed: ' + pPct.toFixed(1) + '%"></div>' +
+            '<div style="width:' + fPct + '%" class="h-full bg-rose-500" title="Failed: ' + fPct.toFixed(1) + '%"></div>' +
+            '<div style="width:' + aPct + '%" class="h-full bg-amber-400" title="Absent: ' + aPct.toFixed(1) + '%"></div>';
+    })();
+    </script>
 
     <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs">
         <h3 class="text-sm font-bold text-slate-900 mb-3">Examinations</h3>
