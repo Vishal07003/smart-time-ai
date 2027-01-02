@@ -6,10 +6,10 @@
     <!-- Compact Header & Toolbar -->
     <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-3">
-            {% include "staff/partials/back_button.html" with fallback_url=back_url label="Back to Departments" %}
+            {% include "staff/partials/back_button.html" with fallback_url=back_url label="Back to Programs" %}
             <div>
                 <h1 class="text-lg font-bold text-slate-900 tracking-tight leading-tight">Academic Structure Tree</h1>
-                <p class="text-[11px] text-slate-500">Department → Program → Semester → Division</p>
+                <p class="text-[11px] text-slate-500">Program → Semester → Division</p>
             </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -18,7 +18,7 @@
             <span class="text-xs text-slate-600 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5">
                 Pending: <strong id="pendingChangesCount" class="text-indigo-600">0</strong>
             </span>
-            <button type="button" onclick="addDepartmentNode()" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition cursor-pointer">+ Add Department</button>
+            <button type="button" onclick="addProgramNode('__root_programs__')" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition cursor-pointer">+ Add Program</button>
             <button type="button" id="saveAllBtn" onclick="saveAllTreeChanges()" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs transition cursor-pointer">Save All Changes</button>
         </div>
     </div>
@@ -32,7 +32,7 @@
     <!-- Search & Bulk Selection Toolbar -->
     <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-2">
         <div class="flex items-center gap-2 flex-1 min-w-[220px]">
-            <input type="text" id="treeSearchInput" oninput="onSearchInput(this.value)" placeholder="Search departments, programs, semesters, divisions..." class="w-full max-w-sm px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-slate-50/50 focus:bg-white outline-none">
+            <input type="text" id="treeSearchInput" oninput="onSearchInput(this.value)" placeholder="Search programs, semesters, divisions..." class="w-full max-w-sm px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-slate-50/50 focus:bg-white outline-none">
             <button type="button" onclick="expandAllNodes(true)" class="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Expand All</button>
             <button type="button" onclick="expandAllNodes(false)" class="px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">Collapse All</button>
         </div>
@@ -90,12 +90,22 @@ var newSeq = 1;
     });
 
     var progMap = {};
+    var orphanPrograms = [];
     (raw.programs || []).forEach(function (p) {
         var obj = { id: String(p.id), name: p.name, code: p.code, duration_years: p.duration_years || 2, _isNew: false, _dirty: false, semesters: [] };
         progMap[obj.id] = obj;
         var parent = deptMap[String(p.department_id)];
-        if (parent) parent.programs.push(obj);
+        if (parent) {
+            parent.programs.push(obj);
+        } else {
+            orphanPrograms.push(obj);
+        }
     });
+    if (orphanPrograms.length > 0) {
+        var rootId = '__root_programs__';
+        tree.push({ id: rootId, name: 'Academic Programs', code: 'PROGRAMS', _isNew: false, _dirty: false, programs: orphanPrograms });
+        expanded[rootId] = true;
+    }
 
     var semMap = {};
     (raw.semesters || []).forEach(function (s) {
@@ -400,7 +410,7 @@ function renderTree() {
         }
     });
 
-    container.innerHTML = html.length ? html.join('') : '<div class="py-8 text-center text-xs text-slate-400">No departments found.</div>';
+    container.innerHTML = html.length ? html.join('') : '<div class="py-8 text-center text-xs text-slate-400">No programs found.</div>';
 }
 
 function findNodeContext(type, id) {
