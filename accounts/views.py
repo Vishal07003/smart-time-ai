@@ -458,6 +458,12 @@ class ResetPasswordView(APIView):
 
             user.set_password(new_password)
             user.save(update_fields=["password"])
+            user.refresh_from_db(fields=["password"])
+            if not user.check_password(new_password):
+                return Response(
+                    {"success": False, "message": "Password update could not be verified. Please try again."},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
             # Single-use: consume token immediately
             cache.delete(token_key)
 
