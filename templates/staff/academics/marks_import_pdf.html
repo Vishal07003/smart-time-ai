@@ -1,0 +1,336 @@
+{% extends "staff/base.html" %}
+{% block title %}Import Marks from PDF | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Import Marks from PDF{% endblock %}
+
+{% block content %}
+<div class="space-y-6 w-full">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+            <a href="{% url 'staff:marks_manage' %}"
+               class="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-700 mb-1.5">
+                &larr; Back to Marks Management
+            </a>
+            <h1 class="text-xl font-bold text-slate-900 tracking-tight">Import Academic Marks from PDF</h1>
+            <p class="text-xs text-slate-500 mt-0.5">
+                Upload a text-based marksheet PDF, review &amp; edit extracted records, then confirm import as Draft marks.
+            </p>
+        </div>
+    </div>
+
+    <!-- Step 1: Upload Form -->
+    <div class="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
+        <h2 class="text-sm font-semibold text-slate-900 mb-3">1. Upload Marksheet PDF</h2>
+        <form method="post" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="extract">
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Programme *</label>
+                <select id="pdfProgram" name="program" required
+                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">Select programme...</option>
+                    {% for p in programs %}
+                    <option value="{{ p.id }}" {% if selected_program and selected_program.id == p.id %}selected{% endif %}>
+                        {{ p.code }} — {{ p.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Semester *</label>
+                <select id="pdfSemester" name="semester" required
+                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">Select semester...</option>
+                    {% for s in semesters %}
+                    <option value="{{ s.id }}" data-program="{{ s.program_id }}"
+                        {% if selected_semester and selected_semester.id == s.id %}selected{% endif %}>
+                        {{ s.program.code }} — Semester {{ s.number }} ({{ s.academic_year }})
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Division *</label>
+                <select id="pdfDivision" name="division" required
+                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">Select division...</option>
+                    {% for d in divisions %}
+                    <option value="{{ d.id }}" data-semester="{{ d.semester_id }}"
+                        {% if selected_division and selected_division.id == d.id %}selected{% endif %}>
+                        {{ d.semester.program.code }} Sem {{ d.semester.number }} • Div {{ d.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Subject (Optional)</label>
+                <select id="pdfSubject" name="subject"
+                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">Select subject...</option>
+                    {% for subj in subjects %}
+                    <option value="{{ subj.id }}" data-program="{{ subj.program_id }}"
+                        {% if selected_subject and selected_subject.id == subj.id %}selected{% endif %}>
+                        {{ subj.code }} — {{ subj.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Import Name (Optional)</label>
+                <input type="text" name="import_name" value="{{ import_name }}" maxlength="120"
+                       placeholder="e.g., Mid-Sem Test 1"
+                       class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">PDF File (max 10 MB) *</label>
+                <input type="file" name="pdf_file" accept=".pdf,application/pdf" required
+                       class="w-full px-3 py-1.5 border border-slate-200 text-xs text-slate-700 bg-white">
+            </div>
+            <div class="md:col-span-3 flex justify-end">
+                <button type="submit"
+                        class="h-10 px-6 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer">
+                    Extract &amp; Preview
+                </button>
+            </div>
+        </form>
+        <script>
+        (function() {
+            const progSel = document.getElementById('pdfProgram');
+            const semSel = document.getElementById('pdfSemester');
+            const divSel = document.getElementById('pdfDivision');
+            const subjSel = document.getElementById('pdfSubject');
+            if (!progSel || !semSel || !divSel || !subjSel) return;
+            function filterByAttr(selectEl, attr, expectedVal) {
+                let keep = false;
+                for (let i = 1; i < selectEl.options.length; i++) {
+                    const opt = selectEl.options[i];
+                    const match = !expectedVal || opt.getAttribute(attr) === expectedVal;
+                    opt.hidden = !match;
+                    opt.disabled = !match;
+                    if (match && opt.selected) keep = true;
+                }
+                if (!keep) selectEl.value = '';
+            }
+            function syncAll() {
+                filterByAttr(semSel, 'data-program', progSel.value);
+                filterByAttr(subjSel, 'data-program', progSel.value);
+                filterByAttr(divSel, 'data-semester', semSel.value);
+            }
+            progSel.addEventListener('change', syncAll);
+            semSel.addEventListener('change', function() {
+                filterByAttr(divSel, 'data-semester', semSel.value);
+            });
+            syncAll();
+        })();
+        </script>
+        <p class="text-[11px] text-slate-400 mt-2.5">
+            Supports text-based PDFs with tables or structured rows (Roll Number / Name / Marks). All imported records start as <strong>DRAFT</strong> and require Staff review before publishing.
+        </p>
+    </div>
+
+    <!-- Step 2: Editable Preview & Validation Table -->
+    {% if preview %}
+    <div class="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-sm font-semibold text-slate-900">2. Preview &amp; Validate Extracted Marks</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    Source: <strong>{{ preview.source_filename }}</strong> &bull;
+                    {{ preview.total_rows }} extracted &bull;
+                    <span class="text-emerald-600 font-semibold">{{ preview.valid_rows }} ready</span> &bull;
+                    <span class="text-rose-600 font-semibold">{{ preview.error_rows }} with warnings</span> &bull;
+                    Max marks: {{ preview.max_marks }}
+                </p>
+            </div>
+            <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="cancel">
+                <button type="submit" class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-600 cursor-pointer">
+                    Clear Preview
+                </button>
+            </form>
+        </div>
+
+        {% if preview.warnings %}
+        <div class="mx-5 mt-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 space-y-1">
+            {% for w in preview.warnings %}
+            <p>{{ w }}</p>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if preview.rows %}
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="confirm">
+            <input type="hidden" name="exam_schedule" value="{{ preview.exam_schedule_id }}">
+            <input type="hidden" name="division" value="{{ preview.division_id }}">
+            <input type="hidden" name="source_filename" value="{{ preview.source_filename }}">
+
+            <div class="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Subject * (Editable before import)</label>
+                    <select name="subject" required
+                            class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                        <option value="">Select subject...</option>
+                        {% for subj in subjects %}
+                            {% if not preview.program_id or preview.program_id == subj.program_id|stringformat:"s" %}
+                            <option value="{{ subj.id }}" {% if preview.subject_id == subj.id|stringformat:"s" %}selected{% endif %}>
+                                {{ subj.code }} — {{ subj.name }}
+                            </option>
+                            {% endif %}
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Import Name (Editable before import)</label>
+                    <input type="text" name="import_name" value="{{ preview.import_name }}" maxlength="120"
+                           placeholder="e.g., Mid-Sem Test 1"
+                           class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                </div>
+            </div>
+            <input type="hidden" name="row_count" value="{{ preview.rows|length }}">
+
+            <div class="overflow-x-auto mt-3">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-slate-50 border-y border-slate-200 text-slate-600">
+                        <tr>
+                            <th class="px-3 w-10">Use</th>
+                            <th class="px-3">Extracted (PDF)</th>
+                            <th class="px-3">Matched Student</th>
+                            <th class="px-3 w-28">Marks</th>
+                            <th class="px-3 w-20 text-center">Absent</th>
+                            <th class="px-3">Remarks</th>
+                            <th class="px-3">Validation</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for row in preview.rows %}
+                        <tr class="{% if row.has_blocking_error %}bg-rose-50/40{% elif 'existing_mark' in row.issues %}bg-amber-50/30{% endif %}">
+                            <td class="px-3 py-2">
+                                <input type="checkbox" name="include_{{ forloop.counter0 }}"
+                                       {% if not row.has_blocking_error and 'existing_mark' not in row.issues %}checked{% endif %}
+                                       class="rounded border-slate-300 text-indigo-600">
+                            </td>
+                            <td class="px-3 py-2 text-xs">
+                                <div class="font-semibold text-slate-800">{{ row.roll_number|default:"-" }}</div>
+                                <div class="text-slate-500">{{ row.student_name|default:"-" }}</div>
+                            </td>
+                            <td class="px-3 py-2">
+                                <select name="student_id_{{ forloop.counter0 }}"
+                                        class="w-full min-w-[200px] px-2.5 border border-slate-200 text-xs text-slate-800 bg-white">
+                                    <option value="">-- Select student --</option>
+                                    {% for st in students %}
+                                    <option value="{{ st.id }}" {% if row.matched_student_id == st.id|stringformat:"s" %}selected{% endif %}>
+                                        {{ st.roll_number|default:st.student_code }} — {{ st.user.get_full_name|default:st.user.username }}
+                                    </option>
+                                    {% endfor %}
+                                </select>
+                            </td>
+                            <td class="px-3 py-2">
+                                <input type="text" name="marks_{{ forloop.counter0 }}" value="{{ row.marks_obtained }}"
+                                       class="w-24 px-2.5 border border-slate-200 text-xs text-slate-800">
+                            </td>
+                            <td class="px-3 py-2 text-center">
+                                <input type="checkbox" name="absent_{{ forloop.counter0 }}" {% if row.is_absent %}checked{% endif %}
+                                       class="rounded border-slate-300 text-indigo-600">
+                            </td>
+                            <td class="px-3 py-2">
+                                <input type="text" name="remarks_{{ forloop.counter0 }}" value="{{ row.remarks }}"
+                                       placeholder="Optional"
+                                       class="w-full min-w-[120px] px-2.5 border border-slate-200 text-xs text-slate-800">
+                            </td>
+                            <td class="px-3 py-2 text-xs space-y-0.5">
+                                {% if not row.issues %}
+                                    <span class="inline-flex px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">Ready</span>
+                                {% else %}
+                                    {% for issue in row.issues %}
+                                        {% if issue == "unmatched_student" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Unmatched student</span>
+                                        {% elif issue == "roll_name_mismatch" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Roll number matched, name mismatch</span>
+                                        {% elif issue == "name_roll_mismatch" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Name matched, roll number mismatch</span>
+                                        {% elif issue == "ambiguous_match" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Ambiguous match</span>
+                                        {% elif issue == "missing_student" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Missing student</span>
+                                        {% elif issue == "duplicate_in_pdf" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Duplicate in PDF</span>
+                                        {% elif issue == "invalid_marks" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Invalid marks</span>
+                                        {% elif issue == "exceeds_max" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-semibold border border-rose-200">Exceeds max ({{ row.max_marks }})</span>
+                                        {% elif issue == "existing_mark" %}
+                                            <span class="inline-flex px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-semibold border border-amber-200">Exists: {{ row.existing_marks }}</span>
+                                        {% endif %}
+                                    {% endfor %}
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="px-5 py-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-slate-50/50">
+                <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input type="checkbox" name="overwrite_existing" class="rounded border-slate-300 text-indigo-600">
+                    <span>Allow overwriting existing marks records for selected students</span>
+                </label>
+                <button type="submit"
+                        class="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer">
+                    Confirm &amp; Import Selected
+                </button>
+            </div>
+        </form>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Recent PDF Import History (from MarksAuditLog) -->
+    <div class="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div class="px-5 py-3 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-slate-900">Recent PDF Import History</h2>
+            <span class="text-xs text-slate-400">Latest {{ recent_imports|length }} log entries</span>
+        </div>
+        {% if recent_imports %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                        <th class="px-4">Date</th>
+                        <th class="px-4">Student</th>
+                        <th class="px-4">Subject</th>
+                        <th class="px-4">Action</th>
+                        <th class="px-4">Marks</th>
+                        <th class="px-4">Source</th>
+                        <th class="px-4">By</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for log in recent_imports %}
+                    <tr class="hover:bg-slate-50/70">
+                        <td class="px-4 py-2 text-xs text-slate-500 whitespace-nowrap">{{ log.created_at|date:"M d, Y H:i" }}</td>
+                        <td class="px-4 py-2 text-xs font-medium text-slate-800">
+                            {{ log.student_mark.student.roll_number|default:log.student_mark.student.student_code }}
+                            — {{ log.student_mark.student.user.get_full_name|default:log.student_mark.student.user.username }}
+                        </td>
+                        <td class="px-4 py-2 text-xs text-slate-600">{{ log.student_mark.exam_schedule.subject.code }}</td>
+                        <td class="px-4 py-2 text-xs font-semibold text-indigo-700">{{ log.action }}</td>
+                        <td class="px-4 py-2 text-xs text-slate-800">{{ log.new_marks }}</td>
+                        <td class="px-4 py-2 text-xs text-slate-500">{{ log.reason }}</td>
+                        <td class="px-4 py-2 text-xs text-slate-600">{{ log.changed_by.username|default:"-" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <div class="p-8 text-center text-xs text-slate-500">
+            No PDF marks imports recorded yet.
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
