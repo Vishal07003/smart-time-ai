@@ -3,13 +3,13 @@ from .attendance_views import (
     StaffAttendanceDashboardView,
     StaffAttendanceDetailView,
 )
+from .marks_pdf_views import StaffMarksPDFImportView
 from .views import (
     AcademicDivisionCreateView,
     AcademicDivisionEditView,
     AcademicDivisionListView,
     AcademicMonitoringView,
     StaffMarksManageView,
-    StaffAIAnalyzeView,
     StaffProfileView,
     StudentResetPasswordView,
     TeacherResetPasswordView,
@@ -201,9 +201,9 @@ urlpatterns = [
     path("rescheduling/", ReschedulingManageView.as_view(), name="rescheduling"),
     path("academic/monitoring/", AcademicMonitoringView.as_view(), name="academic_monitoring"),
     path("academic/marks/", StaffMarksManageView.as_view(), name="marks_manage"),
+    path("academic/marks/import-pdf/", StaffMarksPDFImportView.as_view(), name="marks_import_pdf"),
     path("attendance/", StaffAttendanceDashboardView.as_view(), name="attendance_dashboard"),
     path("attendance/<uuid:id>/", StaffAttendanceDetailView.as_view(), name="attendance_detail"),
-    path("ai/analyze/", StaffAIAnalyzeView.as_view(), name="staff_ai_analyze"),
     path("settings/profile/", StaffProfileView.as_view(), name="profile"),
     path("notifications/", StaffNotificationListView.as_view(), name="notifications"),
     path("notifications/<uuid:id>/open/", StaffNotificationOpenView.as_view(), name="notification_open"),
