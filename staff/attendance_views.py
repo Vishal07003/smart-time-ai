@@ -173,7 +173,7 @@ class StaffAttendanceDashboardView(StaffRequiredMixin, View):
             sessions_qs.values(
                 "timetable_slot__division_id",
                 "timetable_slot__division__name",
-                "timetable_slot__division__semester__name",
+                "timetable_slot__division__semester__number",
                 "timetable_slot__division__semester__program__code",
             )
             .annotate(
@@ -187,7 +187,7 @@ class StaffAttendanceDashboardView(StaffRequiredMixin, View):
             {
                 "division_id": row["timetable_slot__division_id"],
                 "division_name": row["timetable_slot__division__name"],
-                "semester_name": row["timetable_slot__division__semester__name"],
+                "semester_name": f"Semester {row['timetable_slot__division__semester__number']}",
                 "program_code": row["timetable_slot__division__semester__program__code"],
                 "sessions_count": row["sessions_count"],
                 "present": row["total_present"] or 0,
