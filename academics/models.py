@@ -1778,3 +1778,78 @@ class OccupancyEvent(models.Model):
 
     def __str__(self):
         return f"{self.device.device_id}: {self.occupancy_state} @ {self.observed_at}"
+
+
+class AttendanceSession(models.Model):
+    """
+    Period-wise attendance session submitted once per scheduled TimetableSlot and date.
+    Once submitted by the assigned Teacher, records are immutable for Teachers.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    timetable_slot = models.ForeignKey(
+        "academics.TimetableSlot",
+        on_delete=models.CASCADE,
+        related_name="attendance_sessions",
+    )
+    date = models.DateField()
+    submitted_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="submitted_attendance_sessions",
+    )
+    submitted_at = models.DateTimeField(auto_now_add=True)
+    present_count = models.PositiveIntegerField(default=0)
+    absent_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-date", "-submitted_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["timetable_slot", "date"],
+                name="unique_attendance_session_per_slot_date",
+            )
+        ]
+
+    def __str__(self):
+        return f"Attendance {self.timetable_slot_id} @ {self.date}"
+
+
+class AttendanceRecord(models.Model):
+    """
+    Individual student attendance entry within an AttendanceSession.
+    """
+
+    class Status(models.TextChoices):
+        PRESENT = "PRESENT", "Present"
+        ABSENT = "ABSENT", "Absent"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey(
+        AttendanceSession,
+        on_delete=models.CASCADE,
+        related_name="records",
+    )
+    student = models.ForeignKey(
+        "accounts.StudentProfile",
+        on_delete=models.CASCADE,
+        related_name="attendance_records",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.PRESENT,
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "student"],
+                name="unique_attendance_record_per_session_student",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.student_id} - {self.status}"
