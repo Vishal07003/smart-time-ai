@@ -78,6 +78,12 @@
                 {% endif %}
             </div>
 
+            <div class="flex items-center justify-end -mt-2">
+                <button type="button" onclick="openStaffForgotModal()" class="text-xs font-semibold text-indigo-600 hover:text-indigo-700 cursor-pointer">
+                    Forgot Password?
+                </button>
+            </div>
+
             <button type="submit" class="w-full flex justify-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 cursor-pointer">
                 Sign In to Staff Portal
             </button>
@@ -115,6 +121,135 @@
                 });
             }
         });
+    </script>
+
+    <!-- 3-Step Forgot Password OTP Modal (reuses existing /api/v1/auth/* endpoints) -->
+    <div id="staffForgotModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <h3 class="text-base font-bold text-slate-900">Reset Password</h3>
+                <button type="button" onclick="closeStaffForgotModal()" class="text-slate-400 hover:text-slate-700 text-lg font-bold cursor-pointer">&times;</button>
+            </div>
+            <div id="fpFeedback" class="hidden rounded-lg p-3 text-xs font-medium"></div>
+
+            <!-- Step 1: Email -->
+            <div id="fpStep1" class="space-y-3">
+                <label class="block text-xs font-semibold text-slate-700">Registered Staff Email</label>
+                <input type="email" id="fpEmail" placeholder="name@institution.edu"
+                       class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                <button type="button" onclick="fpSendOtp()" class="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer">
+                    Send OTP
+                </button>
+            </div>
+
+            <!-- Step 2: Verify OTP -->
+            <div id="fpStep2" class="hidden space-y-3">
+                <label class="block text-xs font-semibold text-slate-700">Enter 6-Digit OTP</label>
+                <input type="text" id="fpOtp" maxlength="6" placeholder="000000"
+                       class="w-full px-3.5 py-2.5 text-sm tracking-widest text-center border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                <button type="button" onclick="fpVerifyOtp()" class="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer">
+                    Verify OTP
+                </button>
+                <button type="button" id="fpResendBtn" onclick="fpSendOtp(true)" class="w-full text-xs font-semibold text-indigo-600 hover:underline cursor-pointer">
+                    Resend OTP
+                </button>
+            </div>
+
+            <!-- Step 3: New Password -->
+            <div id="fpStep3" class="hidden space-y-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
+                    <input type="password" id="fpNewPwd" placeholder="Enter new password"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password</label>
+                    <input type="password" id="fpConfirmPwd" placeholder="Confirm new password"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                </div>
+                <button type="button" onclick="fpResetPwd()" class="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer">
+                    Update Password
+                </button>
+            </div>
+        </div>
+    </div>
+    <script>
+        var _fpResetToken = '';
+        var _fpEmailVal = '';
+        function fpShowMsg(msg, isError) {
+            var el = document.getElementById('fpFeedback');
+            el.textContent = msg;
+            el.className = 'rounded-lg p-3 text-xs font-medium ' + (isError ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200');
+        }
+        function fpSetStep(step) {
+            document.getElementById('fpStep1').classList.toggle('hidden', step !== 1);
+            document.getElementById('fpStep2').classList.toggle('hidden', step !== 2);
+            document.getElementById('fpStep3').classList.toggle('hidden', step !== 3);
+        }
+        function openStaffForgotModal() {
+            _fpResetToken = '';
+            document.getElementById('fpFeedback').className = 'hidden';
+            fpSetStep(1);
+            document.getElementById('staffForgotModal').classList.remove('hidden');
+        }
+        function closeStaffForgotModal() {
+            document.getElementById('staffForgotModal').classList.add('hidden');
+        }
+        function fpGetCsrf() {
+            var el = document.querySelector('[name=csrfmiddlewaretoken]');
+            return el ? el.value : '';
+        }
+        function fpSendOtp(isResend) {
+            var email = (isResend ? _fpEmailVal : document.getElementById('fpEmail').value).trim();
+            if (!email) { fpShowMsg('Please enter your registered email address.', true); return; }
+            _fpEmailVal = email;
+            fetch('/api/v1/auth/forgot-password/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': fpGetCsrf() },
+                body: JSON.stringify({ email: email })
+            })
+            .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+            .then(function(res) {
+                if (!res.ok) { fpShowMsg(res.d.message || res.d.detail || 'Could not send OTP.', true); return; }
+                fpShowMsg(res.d.message || res.d.detail || 'If the email is registered, an OTP has been sent.', false);
+                fpSetStep(2);
+            })
+            .catch(function() { fpShowMsg('Network error. Please try again.', true); });
+        }
+        function fpVerifyOtp() {
+            var otp = document.getElementById('fpOtp').value.trim();
+            if (otp.length !== 6) { fpShowMsg('Please enter the 6-digit OTP.', true); return; }
+            fetch('/api/v1/auth/verify-password-reset-otp/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': fpGetCsrf() },
+                body: JSON.stringify({ email: _fpEmailVal, otp: otp })
+            })
+            .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+            .then(function(res) {
+                if (!res.ok) { fpShowMsg(res.d.message || res.d.detail || 'Invalid or expired OTP.', true); return; }
+                _fpResetToken = res.d.reset_token || '';
+                fpShowMsg('OTP verified. Enter your new password.', false);
+                fpSetStep(3);
+            })
+            .catch(function() { fpShowMsg('Network error. Please try again.', true); });
+        }
+        function fpResetPwd() {
+            var np = document.getElementById('fpNewPwd').value;
+            var cp = document.getElementById('fpConfirmPwd').value;
+            if (!np || np !== cp) { fpShowMsg('Passwords do not match.', true); return; }
+            fetch('/api/v1/auth/reset-password/', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': fpGetCsrf() },
+                body: JSON.stringify({ email: _fpEmailVal, reset_token: _fpResetToken, new_password: np, confirm_password: cp })
+            })
+            .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+            .then(function(res) {
+                if (!res.ok) { fpShowMsg(res.d.message || res.d.detail || 'Could not reset password.', true); return; }
+                fpShowMsg(res.d.message || 'Password updated successfully. You can now sign in.', false);
+                setTimeout(closeStaffForgotModal, 1500);
+            })
+            .catch(function() { fpShowMsg('Network error. Please try again.', true); });
+        }
     </script>
 </body>
 </html>
