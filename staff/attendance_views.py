@@ -1,4 +1,5 @@
 import calendar
+import uuid
 from datetime import date as date_cls
 
 from django.core.paginator import Paginator
@@ -17,6 +18,15 @@ from academics.models import (
 from accounts.models import TeacherProfile
 
 from .views import StaffRequiredMixin
+
+
+def _parse_uuid(value: str | None) -> str | None:
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value.strip()))
+    except (ValueError, AttributeError, TypeError):
+        return None
 
 
 def _parse_iso_date(value: str | None, fallback: date_cls | None = None) -> date_cls | None:
@@ -68,10 +78,10 @@ class StaffAttendanceDashboardView(StaffRequiredMixin, View):
         date_param = (request.GET.get("date") or "").strip()
         selected_date = _parse_iso_date(date_param, None) if date_param else None
 
-        teacher_id = (request.GET.get("teacher") or "").strip()
-        program_id = (request.GET.get("program") or "").strip()
-        division_id = (request.GET.get("division") or "").strip()
-        subject_id = (request.GET.get("subject") or "").strip()
+        teacher_id = _parse_uuid(request.GET.get("teacher")) or ""
+        program_id = _parse_uuid(request.GET.get("program")) or ""
+        division_id = _parse_uuid(request.GET.get("division")) or ""
+        subject_id = _parse_uuid(request.GET.get("subject")) or ""
 
         base_date_for_month = selected_date or today
         cal_year, cal_month = _parse_month(request.GET.get("month"), base_date_for_month)
