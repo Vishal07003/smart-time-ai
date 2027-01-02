@@ -4,6 +4,7 @@ from .attendance_views import (
     StaffAttendanceDetailView,
 )
 from .marks_pdf_views import StaffMarksPDFImportView
+from .settings_views import StaffSettingsView
 from .views import (
     AcademicDivisionCreateView,
     AcademicDivisionEditView,
@@ -204,6 +205,7 @@ urlpatterns = [
     path("academic/marks/import-pdf/", StaffMarksPDFImportView.as_view(), name="marks_import_pdf"),
     path("attendance/", StaffAttendanceDashboardView.as_view(), name="attendance_dashboard"),
     path("attendance/<uuid:id>/", StaffAttendanceDetailView.as_view(), name="attendance_detail"),
+    path("settings/", StaffSettingsView.as_view(), name="settings"),
     path("settings/profile/", StaffProfileView.as_view(), name="profile"),
     path("notifications/", StaffNotificationListView.as_view(), name="notifications"),
     path("notifications/<uuid:id>/open/", StaffNotificationOpenView.as_view(), name="notification_open"),
