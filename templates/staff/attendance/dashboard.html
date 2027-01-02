@@ -1,0 +1,290 @@
+{% extends "staff/base.html" %}
+{% block title %}Attendance Management | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Attendance Management{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <!-- Page Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Attendance Management</h1>
+            <p class="text-sm text-slate-500 mt-0.5">
+                Read-only oversight of teacher-submitted period-wise attendance across all programs and divisions.
+            </p>
+        </div>
+        {% if selected_date %}
+        <a href="{% url 'staff:attendance_dashboard' %}?month={{ current_month }}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
+           class="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 transition self-start">
+            Clear date filter ({{ selected_date|date:"M d, Y" }})
+        </a>
+        {% endif %}
+    </div>
+
+    <!-- Daily Overview KPIs -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
+        <div class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+            <p class="text-xs font-medium text-slate-500">Sessions ({{ overview_date|date:"M d" }})</p>
+            <p class="text-2xl font-bold text-slate-900 mt-1">{{ overview_sessions }}</p>
+            <p class="text-[11px] text-slate-400 mt-1">Submitted lectures</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+            <p class="text-xs font-medium text-slate-500">Students Present</p>
+            <p class="text-2xl font-bold text-emerald-600 mt-1">{{ overview_present }}</p>
+            <p class="text-[11px] text-slate-400 mt-1">Marked present</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+            <p class="text-xs font-medium text-slate-500">Students Absent</p>
+            <p class="text-2xl font-bold text-rose-600 mt-1">{{ overview_absent }}</p>
+            <p class="text-[11px] text-slate-400 mt-1">Marked absent</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+            <p class="text-xs font-medium text-slate-500">Overall Attendance</p>
+            <p class="text-2xl font-bold text-indigo-600 mt-1">{{ overview_percentage }}%</p>
+            <p class="text-[11px] text-slate-400 mt-1">Daily average</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+            <p class="text-xs font-medium text-slate-500">Teachers Submitted</p>
+            <p class="text-2xl font-bold text-slate-900 mt-1">{{ submitted_teachers_count }}</p>
+            <p class="text-[11px] text-slate-400 mt-1">Unique faculty</p>
+        </div>
+    </div>
+
+    <!-- Filters Bar -->
+    <form method="get" action="{% url 'staff:attendance_dashboard' %}" class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+        <input type="hidden" name="month" value="{{ current_month }}">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Date</label>
+                <input type="date" name="date" value="{{ selected_date_str }}"
+                       class="w-full px-3 border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Teacher</label>
+                <select name="teacher" class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">All Teachers</option>
+                    {% for t in teachers %}
+                    <option value="{{ t.id }}" {% if filter_teacher == t.id|stringformat:"s" %}selected{% endif %}>
+                        {{ t.user.get_full_name|default:t.user.username }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Program</label>
+                <select name="program" class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">All Programs</option>
+                    {% for p in programs %}
+                    <option value="{{ p.id }}" {% if filter_program == p.id|stringformat:"s" %}selected{% endif %}>
+                        {{ p.code }} - {{ p.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Division</label>
+                <select name="division" class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">All Divisions</option>
+                    {% for d in divisions %}
+                    <option value="{{ d.id }}" {% if filter_division == d.id|stringformat:"s" %}selected{% endif %}>
+                        {{ d.semester.program.code }} - {{ d.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Subject</label>
+                <select name="subject" class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                    <option value="">All Subjects</option>
+                    {% for s in subjects %}
+                    <option value="{{ s.id }}" {% if filter_subject == s.id|stringformat:"s" %}selected{% endif %}>
+                        {{ s.code }} - {{ s.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="flex gap-2">
+                <button type="submit" class="flex-1 h-10 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer">
+                    Apply
+                </button>
+                <a href="{% url 'staff:attendance_dashboard' %}" class="h-10 px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-sm font-medium inline-flex items-center justify-center transition">
+                    Reset
+                </a>
+            </div>
+        </div>
+    </form>
+
+    <!-- Calendar + Division Summary Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Monthly Calendar History -->
+        <div class="bg-white rounded-xl border border-slate-200/80 p-4 shadow-xs">
+            <div class="flex items-center justify-between mb-3">
+                <h2 class="text-sm font-semibold text-slate-900">{{ calendar_month_label }}</h2>
+                <div class="flex items-center gap-1">
+                    <a href="?month={{ prev_month }}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
+                       class="px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:bg-slate-100 border border-slate-200">Prev</a>
+                    <a href="?month={{ next_month }}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
+                       class="px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:bg-slate-100 border border-slate-200">Next</a>
+                </div>
+            </div>
+            <div class="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-slate-400 mb-1">
+                <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
+            </div>
+            <div class="space-y-1">
+                {% for week in calendar_weeks %}
+                <div class="grid grid-cols-7 gap-1">
+                    {% for cell in week %}
+                    <a href="?date={{ cell.iso }}&month={{ current_month }}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
+                       class="relative h-9 rounded-lg flex flex-col items-center justify-center text-xs transition
+                              {% if cell.is_selected %}bg-indigo-600 text-white font-semibold
+                              {% elif cell.count > 0 %}bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200 hover:bg-emerald-100
+                              {% elif cell.is_today %}bg-indigo-50 text-indigo-700 font-semibold border border-indigo-200
+                              {% elif cell.in_month %}text-slate-700 hover:bg-slate-100
+                              {% else %}text-slate-300 hover:bg-slate-50{% endif %}">
+                        <span>{{ cell.date.day }}</span>
+                        {% if cell.count > 0 %}
+                        <span class="text-[9px] leading-none {% if cell.is_selected %}text-indigo-100{% else %}text-emerald-600{% endif %}">{{ cell.count }}</span>
+                        {% endif %}
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+            <p class="text-[11px] text-slate-400 mt-3">
+                Green dates indicate submitted attendance sessions. Select a date to filter records.
+            </p>
+        </div>
+
+        <!-- Class/Division-wise Summary -->
+        <div class="lg:col-span-2 bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-slate-900">Division-wise Summary</h2>
+                <span class="text-xs text-slate-400">{{ division_summary|length }} division{{ division_summary|length|pluralize }}</span>
+            </div>
+            {% if division_summary %}
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <tr>
+                            <th class="px-4">Program / Division</th>
+                            <th class="px-4">Sessions</th>
+                            <th class="px-4">Present</th>
+                            <th class="px-4">Absent</th>
+                            <th class="px-4 text-right">Attendance %</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for row in division_summary %}
+                        <tr class="hover:bg-slate-50/70">
+                            <td class="px-4 py-2.5 font-medium text-slate-900">
+                                {{ row.program_code }} • {{ row.semester_name }} • Div {{ row.division_name }}
+                            </td>
+                            <td class="px-4 py-2.5 text-slate-600">{{ row.sessions_count }}</td>
+                            <td class="px-4 py-2.5 text-emerald-600 font-medium">{{ row.present }}</td>
+                            <td class="px-4 py-2.5 text-rose-600 font-medium">{{ row.absent }}</td>
+                            <td class="px-4 py-2.5 text-right font-semibold {% if row.percentage >= 75 %}text-emerald-600{% else %}text-amber-600{% endif %}">
+                                {{ row.percentage }}%
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="p-8 text-center text-sm text-slate-500">
+                No submitted attendance sessions match the current filters.
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Teacher-wise Submitted Sessions Table -->
+    <div class="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-slate-900">Submitted Attendance Sessions</h2>
+            <span class="text-xs text-slate-400">{{ page_obj.paginator.count }} total session{{ page_obj.paginator.count|pluralize }}</span>
+        </div>
+        {% if page_obj.object_list %}
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                        <th class="px-4">Date</th>
+                        <th class="px-4">Teacher</th>
+                        <th class="px-4">Subject</th>
+                        <th class="px-4">Class / Division</th>
+                        <th class="px-4">Time</th>
+                        <th class="px-4">Counts (P / A)</th>
+                        <th class="px-4">%</th>
+                        <th class="px-4">Submitted At</th>
+                        <th class="px-4 text-right">Details</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for session in page_obj %}
+                    <tr class="hover:bg-slate-50/70">
+                        <td class="px-4 py-2.5 font-medium text-slate-800 whitespace-nowrap">{{ session.date|date:"M d, Y" }}</td>
+                        <td class="px-4 py-2.5 text-slate-700">
+                            {% if session.timetable_slot.teacher and session.timetable_slot.teacher.user %}
+                                {{ session.timetable_slot.teacher.user.get_full_name|default:session.timetable_slot.teacher.user.username }}
+                            {% elif session.submitted_by %}
+                                {{ session.submitted_by.get_full_name|default:session.submitted_by.username }}
+                            {% else %}
+                                -
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-2.5 text-slate-800">
+                            <span class="font-semibold">{{ session.timetable_slot.subject.code }}</span>
+                            <span class="text-slate-500">• {{ session.timetable_slot.subject.name }}</span>
+                        </td>
+                        <td class="px-4 py-2.5 text-slate-600 whitespace-nowrap">
+                            {{ session.timetable_slot.division.semester.program.code }} • Div {{ session.timetable_slot.division.name }}
+                        </td>
+                        <td class="px-4 py-2.5 text-slate-600 whitespace-nowrap">
+                            {{ session.timetable_slot.start_time|time:"H:i" }}–{{ session.timetable_slot.end_time|time:"H:i" }}
+                        </td>
+                        <td class="px-4 py-2.5 whitespace-nowrap">
+                            <span class="text-emerald-600 font-semibold">{{ session.present_count }}</span>
+                            <span class="text-slate-300 mx-1">/</span>
+                            <span class="text-rose-600 font-semibold">{{ session.absent_count }}</span>
+                        </td>
+                        <td class="px-4 py-2.5 font-semibold {% if session.attendance_percentage >= 75 %}text-emerald-600{% else %}text-amber-600{% endif %}">
+                            {{ session.attendance_percentage }}%
+                        </td>
+                        <td class="px-4 py-2.5 text-xs text-slate-500 whitespace-nowrap">
+                            {{ session.submitted_at|date:"M d, H:i" }}
+                        </td>
+                        <td class="px-4 py-2.5 text-right">
+                            <a href="{% url 'staff:attendance_detail' session.id %}"
+                               class="inline-flex items-center px-3 py-1 rounded-lg text-xs font-semibold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition">
+                                View
+                            </a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if page_obj.has_other_pages %}
+        <div class="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+            <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+            <div class="flex gap-2">
+                {% if page_obj.has_previous %}
+                <a href="?page={{ page_obj.previous_page_number }}&month={{ current_month }}{% if selected_date_str %}&date={{ selected_date_str }}{% endif %}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
+                   class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50">Previous</a>
+                {% endif %}
+                {% if page_obj.has_next %}
+                <a href="?page={{ page_obj.next_page_number }}&month={{ current_month }}{% if selected_date_str %}&date={{ selected_date_str }}{% endif %}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
+                   class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50">Next</a>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+        {% else %}
+        <div class="p-10 text-center">
+            <p class="text-sm font-medium text-slate-700">No attendance sessions found</p>
+            <p class="text-xs text-slate-400 mt-1">Submitted teacher attendance records will appear here.</p>
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
