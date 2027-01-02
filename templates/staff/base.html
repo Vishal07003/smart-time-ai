@@ -175,7 +175,8 @@
                         aria-haspopup="true">
                     <div class="h-9 w-9 rounded-full bg-indigo-50 text-indigo-700 font-semibold border border-indigo-100 flex items-center justify-center text-xs flex-shrink-0 overflow-hidden">
                         {% if request.user.profile_photo %}
-                            <img src="{{ request.user.profile_photo.url }}" alt="" class="w-full h-full object-cover">
+                            <img src="{{ request.user.profile_photo.url }}" alt="" class="w-full h-full object-cover" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');">
+                            <span class="hidden">{{ request.user.username|slice:":2"|upper }}</span>
                         {% else %}
                             {{ request.user.username|slice:":2"|upper }}
                         {% endif %}
