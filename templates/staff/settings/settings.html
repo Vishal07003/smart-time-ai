@@ -1,0 +1,160 @@
+{% extends "staff/base.html" %}
+{% block title %}Settings &amp; Security | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Settings{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl space-y-6">
+    <!-- Header -->
+    <div class="flex items-center justify-between">
+        <h1 class="text-xl font-bold text-slate-900 tracking-tight">Settings</h1>
+        <a href="{% url 'staff:profile' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
+            Edit Profile
+        </a>
+    </div>
+
+    <!-- Security Card -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
+        <div class="flex items-center gap-3 pb-4 border-b border-slate-100">
+            <div class="h-10 w-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                </svg>
+            </div>
+            <div>
+                <h2 class="text-sm font-bold text-slate-900">Security — Change Password</h2>
+                <p class="text-xs text-slate-500">Registered email: <strong class="text-slate-700">{{ request.user.email|default:"Not set" }}</strong></p>
+            </div>
+        </div>
+
+        {% csrf_token %}
+        <div id="spOtpFeedback" class="hidden rounded-xl p-3 text-xs font-medium"></div>
+
+        <!-- Step 1: Send OTP -->
+        <div id="spOtpStep1">
+            <button type="button" onclick="spSendOtp()"
+                    class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition cursor-pointer">
+                Send OTP to Registered Email
+            </button>
+        </div>
+
+        <!-- Step 2: Verify OTP -->
+        <div id="spOtpStep2" class="hidden space-y-3">
+            <div class="flex flex-wrap items-end gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">6-Digit OTP</label>
+                    <input type="text" id="spOtpInput" maxlength="6" placeholder="000000"
+                           class="w-44 h-10 px-3 text-sm tracking-widest text-center border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                </div>
+                <button type="button" onclick="spVerifyOtp()"
+                        class="h-10 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition cursor-pointer">
+                    Verify OTP
+                </button>
+                <button type="button" id="spResendBtn" onclick="spSendOtp()"
+                        class="h-10 px-3 text-xs font-semibold text-indigo-600 hover:underline cursor-pointer">
+                    Resend OTP
+                </button>
+            </div>
+        </div>
+
+        <!-- Step 3: New Password -->
+        <div id="spOtpStep3" class="hidden space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">New Password</label>
+                    <div class="relative">
+                        <input type="password" id="spNewPwd" placeholder="Enter new password"
+                               class="w-full h-10 pl-3 pr-10 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                        <button type="button" onclick="spTogglePwd('spNewPwd')" class="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 text-xs cursor-pointer">Show</button>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">Confirm Password</label>
+                    <div class="relative">
+                        <input type="password" id="spConfirmPwd" placeholder="Confirm new password"
+                               class="w-full h-10 pl-3 pr-10 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600">
+                        <button type="button" onclick="spTogglePwd('spConfirmPwd')" class="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-700 text-xs cursor-pointer">Show</button>
+                    </div>
+                </div>
+            </div>
+            <button type="button" onclick="spResetPwd()"
+                    class="h-10 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer">
+                Update Password
+            </button>
+        </div>
+    </div>
+</div>
+<script>
+(function() {
+    var STAFF_EMAIL = "{{ request.user.email|escapejs }}";
+    var _spResetToken = "";
+    function spMsg(msg, isError) {
+        var el = document.getElementById('spOtpFeedback');
+        el.textContent = msg;
+        el.className = 'rounded-xl p-3 text-xs font-medium ' + (isError ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200');
+    }
+    function spStep(n) {
+        document.getElementById('spOtpStep1').classList.toggle('hidden', n !== 1);
+        document.getElementById('spOtpStep2').classList.toggle('hidden', n !== 2);
+        document.getElementById('spOtpStep3').classList.toggle('hidden', n !== 3);
+    }
+    function spCsrf() {
+        var el = document.querySelector('[name=csrfmiddlewaretoken]');
+        return el ? el.value : '';
+    }
+    window.spTogglePwd = function(id) {
+        var input = document.getElementById(id);
+        if (!input) return;
+        input.type = input.type === 'password' ? 'text' : 'password';
+    };
+    window.spSendOtp = function() {
+        if (!STAFF_EMAIL) { spMsg('No registered email found on your account.', true); return; }
+        fetch('/api/v1/auth/forgot-password/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': spCsrf() },
+            body: JSON.stringify({ email: STAFF_EMAIL })
+        })
+        .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (!res.ok) { spMsg(res.d.message || res.d.detail || 'Could not send OTP.', true); return; }
+            spMsg(res.d.message || 'OTP sent to your registered email address.', false);
+            spStep(2);
+        })
+        .catch(function() { spMsg('Network error. Please try again.', true); });
+    };
+    window.spVerifyOtp = function() {
+        var otp = document.getElementById('spOtpInput').value.trim();
+        if (otp.length !== 6) { spMsg('Please enter the 6-digit OTP.', true); return; }
+        fetch('/api/v1/auth/verify-password-reset-otp/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': spCsrf() },
+            body: JSON.stringify({ email: STAFF_EMAIL, otp: otp })
+        })
+        .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (!res.ok) { spMsg(res.d.message || res.d.detail || 'Invalid or expired OTP.', true); return; }
+            _spResetToken = res.d.reset_token || '';
+            spMsg('OTP verified. Enter your new password.', false);
+            spStep(3);
+        })
+        .catch(function() { spMsg('Network error. Please try again.', true); });
+    };
+    window.spResetPwd = function() {
+        var np = document.getElementById('spNewPwd').value;
+        var cp = document.getElementById('spConfirmPwd').value;
+        if (!np || np !== cp) { spMsg('Passwords do not match.', true); return; }
+        fetch('/api/v1/auth/reset-password/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRFToken': spCsrf() },
+            body: JSON.stringify({ email: STAFF_EMAIL, reset_token: _spResetToken, new_password: np, confirm_password: cp })
+        })
+        .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+        .then(function(res) {
+            if (!res.ok) { spMsg(res.d.message || res.d.detail || 'Could not update password.', true); return; }
+            spMsg(res.d.message || 'Password updated successfully.', false);
+            spStep(1);
+        })
+        .catch(function() { spMsg('Network error. Please try again.', true); });
+    };
+})();
+</script>
+{% endblock %}
