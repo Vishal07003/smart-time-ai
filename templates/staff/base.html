@@ -163,13 +163,6 @@
         </div>
 
         <div class="flex items-center gap-3 flex-shrink-0">
-            <button type="button" onclick="openStaffAIDrawer()" title="AI Insights"
-                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-xs font-semibold transition cursor-pointer">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 3l1.9 5.8a2 2 0 001.3 1.3L21 12l-5.8 1.9a2 2 0 00-1.3 1.3L12 21l-1.9-5.8a2 2 0 00-1.3-1.3L3 12l5.8-1.9a2 2 0 001.3-1.3L12 3z"/>
-                </svg>
-                <span class="hidden sm:inline">AI Insights</span>
-            </button>
             <a href="{% url 'staff:notifications' %}" title="Notifications" class="h-9 w-9 rounded-full bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-600 border border-slate-200 flex items-center justify-center transition">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
@@ -962,67 +955,6 @@
         }
     });
 })();
-</script>
-<script>
-function _escAI(v) {
-    return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-}
-function openStaffAIDrawer() {
-    if (!window.openGlobalDrawer) return;
-    window.openGlobalDrawer({
-        title: "AI Insights & Assistant",
-        subtitle: "Verified academic metrics with Gemini explanations",
-        bodyHtml: `
-            <div class="space-y-4">
-                <div class="flex gap-2">
-                    <input id="staffAIQuestion" type="text" maxlength="500" placeholder="Ask about timetables, workload, exams, or reports..."
-                           class="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-                    <button type="button" onclick="runStaffAIAnalyze()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">Ask</button>
-                </div>
-                <div id="staffAIResult" class="space-y-3 text-xs text-slate-600">
-                    <div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center text-slate-400">Loading verified insights...</div>
-                </div>
-            </div>`,
-        footerHtml: '<button type="button" onclick="window.closeGlobalDrawer()" class="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">Close</button>'
-    });
-    runStaffAIAnalyze();
-}
-function runStaffAIAnalyze() {
-    const out = document.getElementById("staffAIResult");
-    const qEl = document.getElementById("staffAIQuestion");
-    const question = qEl ? qEl.value.trim() : "";
-    if (!out) return;
-    out.innerHTML = '<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center text-slate-400">Analyzing verified metrics...</div>';
-    const csrfEl = document.querySelector("[name=csrfmiddlewaretoken]");
-    const csrf = csrfEl ? csrfEl.value : "";
-    fetch("{% url 'staff:staff_ai_analyze' %}", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
-        body: JSON.stringify({ question: question, context: window.location.pathname })
-    })
-    .then(r => r.json())
-    .then(data => {
-        const facts = (data.facts || []).map(f => `<li>${_escAI(f)}</li>`).join("");
-        const recs = (data.recommendations || []).map(r => `<li>${_escAI(r)}</li>`).join("");
-        out.innerHTML = `
-            <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-100 space-y-1">
-                <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-700">${data.ai_enabled ? "Gemini Summary" : "Summary"}</div>
-                <p class="text-xs text-slate-800 leading-relaxed">${_escAI(data.summary || "")}</p>
-            </div>
-            <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
-                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Verified Facts</div>
-                <ul class="list-disc list-inside space-y-1 text-slate-700">${facts}</ul>
-            </div>
-            ${recs ? `<div class="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200/70 space-y-1.5">
-                <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">AI Recommendations</div>
-                <ul class="list-disc list-inside space-y-1 text-slate-700">${recs}</ul>
-            </div>` : ""}
-        `;
-    })
-    .catch(() => {
-        out.innerHTML = '<div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700">Could not load AI insights right now.</div>';
-    });
-}
 </script>
 </body>
 </html>
