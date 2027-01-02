@@ -1,32 +1,27 @@
 {% extends "staff/base.html" %}
 
-{% block title %}AI Timetable Generation Configuration | Staff Workspace | SMART-TIME AI{% endblock %}
-{% block header_title %}AI Timetable Generation Engine{% endblock %}
+{% block title %}Generate Timetable | Staff Workspace | SMART-TIME AI{% endblock %}
+{% block header_title %}Generate Timetable{% endblock %}
 
 {% block content %}
-<div class="w-full w-full space-y-6">
-    <!-- Breadcrumb & Header -->
+<div class="w-full space-y-5">
+    <!-- Breadcrumb -->
     <div class="flex items-center gap-2 text-xs text-slate-500">
         <a href="{% url 'staff:timetables' %}" class="hover:text-indigo-600 transition">Timetables</a>
         <span>&bull;</span>
-        <span class="text-slate-800 font-semibold">AI Generation Configuration</span>
+        <span class="text-slate-800 font-semibold">Generate Timetable</span>
     </div>
 
     <!-- Main Card -->
-    <div class="rounded-2xl bg-white border border-slate-200/70 p-6 sm:p-8 shadow-xs space-y-8">
+    <div class="rounded-2xl bg-white border border-slate-200/70 p-6 shadow-xs space-y-6">
         <!-- Card Header -->
-        <div class="pb-6 border-b border-slate-100 flex items-start gap-4">
-            <div class="h-12 w-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <div class="pb-4 border-b border-slate-100 flex items-center gap-3">
+            <div class="h-10 w-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M13 10V3L4 14h7v7l9-11h-7z"/>
                 </svg>
             </div>
-            <div>
-                <h2 class="text-lg font-bold text-slate-900 tracking-tight">AI Constraint Schedule Solver & Configuration</h2>
-                <p class="text-xs text-slate-500 mt-1 leading-relaxed">
-                    Configure academic context, daily timing, and natural language preferences before triggering OR-Tools CP-SAT. Review interpreted constraints to ensure the AI understood your requirements accurately.
-                </p>
-            </div>
+            <h1 class="text-lg font-bold text-slate-900 tracking-tight">Generate Timetable</h1>
         </div>
 
         {% if generation_failed %}
@@ -58,7 +53,7 @@
             </div>
         {% endif %}
 
-        <form method="post" id="generateForm" novalidate class="space-y-8">
+        <form method="post" id="generateForm" novalidate class="space-y-6">
             {% csrf_token %}
 
             {% if form.errors %}

@@ -18,114 +18,22 @@
         </div>
     </div>
 
-    <!-- Step 1: Upload Form -->
+    <!-- Step 1: Compact PDF Upload Form ONLY -->
     <div class="bg-white rounded-xl border border-slate-200/80 p-5 shadow-xs">
         <h2 class="text-sm font-semibold text-slate-900 mb-3">1. Upload Marksheet PDF</h2>
-        <form method="post" enctype="multipart/form-data" class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <form method="post" enctype="multipart/form-data" class="flex flex-col sm:flex-row sm:items-end gap-3">
             {% csrf_token %}
             <input type="hidden" name="action" value="extract">
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Programme *</label>
-                <select id="pdfProgram" name="program" required
-                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-                    <option value="">Select programme...</option>
-                    {% for p in programs %}
-                    <option value="{{ p.id }}" {% if selected_program and selected_program.id == p.id %}selected{% endif %}>
-                        {{ p.code }} — {{ p.name }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Semester *</label>
-                <select id="pdfSemester" name="semester" required
-                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-                    <option value="">Select semester...</option>
-                    {% for s in semesters %}
-                    <option value="{{ s.id }}" data-program="{{ s.program_id }}"
-                        {% if selected_semester and selected_semester.id == s.id %}selected{% endif %}>
-                        {{ s.program.code }} — Semester {{ s.number }} ({{ s.academic_year }})
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Division *</label>
-                <select id="pdfDivision" name="division" required
-                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-                    <option value="">Select division...</option>
-                    {% for d in divisions %}
-                    <option value="{{ d.id }}" data-semester="{{ d.semester_id }}"
-                        {% if selected_division and selected_division.id == d.id %}selected{% endif %}>
-                        {{ d.semester.program.code }} Sem {{ d.semester.number }} • Div {{ d.name }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Subject (Optional)</label>
-                <select id="pdfSubject" name="subject"
-                        class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-                    <option value="">Select subject...</option>
-                    {% for subj in subjects %}
-                    <option value="{{ subj.id }}" data-program="{{ subj.program_id }}"
-                        {% if selected_subject and selected_subject.id == subj.id %}selected{% endif %}>
-                        {{ subj.code }} — {{ subj.name }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">Import Name (Optional)</label>
-                <input type="text" name="import_name" value="{{ import_name }}" maxlength="120"
-                       placeholder="e.g., Mid-Sem Test 1"
-                       class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-            </div>
-            <div>
-                <label class="block text-xs font-medium text-slate-600 mb-1">PDF File (max 10 MB) *</label>
+            <div class="flex-1">
+                <label class="block text-xs font-medium text-slate-600 mb-1">PDF File (max 10 MB)</label>
                 <input type="file" name="pdf_file" accept=".pdf,application/pdf" required
                        class="w-full px-3 py-1.5 border border-slate-200 text-xs text-slate-700 bg-white">
             </div>
-            <div class="md:col-span-3 flex justify-end">
-                <button type="submit"
-                        class="h-10 px-6 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer">
-                    Extract &amp; Preview
-                </button>
-            </div>
+            <button type="submit"
+                    class="h-10 px-6 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition cursor-pointer whitespace-nowrap">
+                Extract &amp; Preview
+            </button>
         </form>
-        <script>
-        (function() {
-            const progSel = document.getElementById('pdfProgram');
-            const semSel = document.getElementById('pdfSemester');
-            const divSel = document.getElementById('pdfDivision');
-            const subjSel = document.getElementById('pdfSubject');
-            if (!progSel || !semSel || !divSel || !subjSel) return;
-            function filterByAttr(selectEl, attr, expectedVal) {
-                let keep = false;
-                for (let i = 1; i < selectEl.options.length; i++) {
-                    const opt = selectEl.options[i];
-                    const match = !expectedVal || opt.getAttribute(attr) === expectedVal;
-                    opt.hidden = !match;
-                    opt.disabled = !match;
-                    if (match && opt.selected) keep = true;
-                }
-                if (!keep) selectEl.value = '';
-            }
-            function syncAll() {
-                filterByAttr(semSel, 'data-program', progSel.value);
-                filterByAttr(subjSel, 'data-program', progSel.value);
-                filterByAttr(divSel, 'data-semester', semSel.value);
-            }
-            progSel.addEventListener('change', syncAll);
-            semSel.addEventListener('change', function() {
-                filterByAttr(divSel, 'data-semester', semSel.value);
-            });
-            syncAll();
-        })();
-        </script>
-        <p class="text-[11px] text-slate-400 mt-2.5">
-            Supports text-based PDFs with tables or structured rows (Roll Number / Name / Marks). All imported records start as <strong>DRAFT</strong> and require Staff review before publishing.
-        </p>
     </div>
 
     <!-- Step 2: Editable Preview & Validation Table -->
@@ -164,31 +72,97 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="confirm">
             <input type="hidden" name="exam_schedule" value="{{ preview.exam_schedule_id }}">
-            <input type="hidden" name="division" value="{{ preview.division_id }}">
             <input type="hidden" name="source_filename" value="{{ preview.source_filename }}">
 
-            <div class="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="px-5 py-4 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <div>
-                    <label class="block text-xs font-medium text-slate-600 mb-1">Subject * (Editable before import)</label>
-                    <select name="subject" required
-                            class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
-                        <option value="">Select subject...</option>
-                        {% for subj in subjects %}
-                            {% if not preview.program_id or preview.program_id == subj.program_id|stringformat:"s" %}
-                            <option value="{{ subj.id }}" {% if preview.subject_id == subj.id|stringformat:"s" %}selected{% endif %}>
-                                {{ subj.code }} — {{ subj.name }}
-                            </option>
-                            {% endif %}
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Programme *</label>
+                    <select id="previewProgram" name="program" required
+                            class="w-full px-3 border border-slate-200 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                        <option value="">Select programme...</option>
+                        {% for p in programs %}
+                        <option value="{{ p.id }}" {% if preview.program_id == p.id|stringformat:"s" %}selected{% endif %}>
+                            {{ p.code }} — {{ p.name }}
+                        </option>
                         {% endfor %}
                     </select>
                 </div>
                 <div>
-                    <label class="block text-xs font-medium text-slate-600 mb-1">Import Name (Editable before import)</label>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Semester *</label>
+                    <select id="previewSemester" name="semester" required
+                            class="w-full px-3 border border-slate-200 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                        <option value="">Select semester...</option>
+                        {% for s in semesters %}
+                        <option value="{{ s.id }}" data-program="{{ s.program_id }}"
+                            {% if preview.semester_id == s.id|stringformat:"s" %}selected{% endif %}>
+                            {{ s.program.code }} — Sem {{ s.number }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Division *</label>
+                    <select id="previewDivision" name="division" required
+                            class="w-full px-3 border border-slate-200 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                        <option value="">Select division...</option>
+                        {% for d in divisions %}
+                        <option value="{{ d.id }}" data-semester="{{ d.semester_id }}"
+                            {% if preview.division_id == d.id|stringformat:"s" %}selected{% endif %}>
+                            {{ d.semester.program.code }} Sem {{ d.semester.number }} • Div {{ d.name }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Subject *</label>
+                    <select id="previewSubject" name="subject" required
+                            class="w-full px-3 border border-slate-200 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                        <option value="">Select subject...</option>
+                        {% for subj in subjects %}
+                        <option value="{{ subj.id }}" data-program="{{ subj.program_id }}"
+                            {% if preview.subject_id == subj.id|stringformat:"s" %}selected{% endif %}>
+                            {{ subj.code }} — {{ subj.name }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-600 mb-1">Import Name</label>
                     <input type="text" name="import_name" value="{{ preview.import_name }}" maxlength="120"
                            placeholder="e.g., Mid-Sem Test 1"
-                           class="w-full px-3 border border-slate-200 text-sm text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
+                           class="w-full px-3 border border-slate-200 text-xs text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500">
                 </div>
             </div>
+            <script>
+            (function() {
+                const progSel = document.getElementById('previewProgram');
+                const semSel = document.getElementById('previewSemester');
+                const divSel = document.getElementById('previewDivision');
+                const subjSel = document.getElementById('previewSubject');
+                if (!progSel || !semSel || !divSel || !subjSel) return;
+                function filterByAttr(selectEl, attr, expectedVal) {
+                    let keep = false;
+                    for (let i = 1; i < selectEl.options.length; i++) {
+                        const opt = selectEl.options[i];
+                        const match = !expectedVal || opt.getAttribute(attr) === expectedVal;
+                        opt.hidden = !match;
+                        opt.disabled = !match;
+                        if (match && opt.selected) keep = true;
+                    }
+                    if (!keep) selectEl.value = '';
+                }
+                function syncAll() {
+                    filterByAttr(semSel, 'data-program', progSel.value);
+                    filterByAttr(subjSel, 'data-program', progSel.value);
+                    filterByAttr(divSel, 'data-semester', semSel.value);
+                }
+                progSel.addEventListener('change', syncAll);
+                semSel.addEventListener('change', function() {
+                    filterByAttr(divSel, 'data-semester', semSel.value);
+                });
+                syncAll();
+            })();
+            </script>
             <input type="hidden" name="row_count" value="{{ preview.rows|length }}">
 
             <div class="overflow-x-auto mt-3">
