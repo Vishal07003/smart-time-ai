@@ -63,14 +63,6 @@ class StaffMarksPDFImportView(StaffRequiredMixin, View):
         students_qs = StudentProfile.objects.select_related("user", "division").order_by(
             "roll_number", "student_code"
         )
-        if selected_division is not None:
-            students_qs = students_qs.filter(division=selected_division)
-        elif selected_schedule and selected_schedule.examination and selected_schedule.examination.semester_id:
-            students_qs = students_qs.filter(
-                division__semester_id=selected_schedule.examination.semester_id
-            )
-        else:
-            students_qs = students_qs.none()
         recent_imports = (
             MarksAuditLog.objects.filter(reason__startswith="Imported from PDF:")
             .select_related(
