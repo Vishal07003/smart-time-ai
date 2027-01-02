@@ -1,6 +1,11 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from .attendance_views import (
+    TeacherAttendanceSessionListView,
+    TeacherAttendanceSubmitView,
+    TeacherSlotStudentsView,
+)
 from .views import (
     ClassroomViewSet,
     ConstraintGenerateTimetableView,
@@ -124,6 +129,21 @@ urlpatterns = [
         "notifications/devices/unregister/",
         FCMDeviceUnregisterView.as_view(),
         name="fcm-device-unregister",
+    ),
+    path(
+        "teacher/attendance/slots/<uuid:slot_id>/students/",
+        TeacherSlotStudentsView.as_view(),
+        name="teacher-attendance-slot-students",
+    ),
+    path(
+        "teacher/attendance/submit/",
+        TeacherAttendanceSubmitView.as_view(),
+        name="teacher-attendance-submit",
+    ),
+    path(
+        "teacher/attendance/sessions/",
+        TeacherAttendanceSessionListView.as_view(),
+        name="teacher-attendance-sessions",
     ),
     path(
         "iot/heartbeat/",
