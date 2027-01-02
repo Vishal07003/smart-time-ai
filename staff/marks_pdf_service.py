@@ -69,6 +69,44 @@ def _parse_decimal(value: Any) -> Decimal | None:
         return None
 
 
+def extract_metadata_from_pdf(file_obj: BinaryIO) -> dict[str, str]:
+    """
+    Conservatively extracts academic metadata from the first page text of a PDF:
+    programme, semester, division, subject, and import_name.
+    Returns empty strings for any field that is missing or not clearly labeled.
+    """
+    meta = {
+        "programme": "",
+        "semester": "",
+        "division": "",
+        "subject": "",
+        "import_name": "",
+    }
+    try:
+        pos = file_obj.tell() if hasattr(file_obj, "tell") else None
+        with pdfplumber.open(file_obj) as pdf:
+            if not pdf.pages:
+                return meta
+            text = pdf.pages[0].extract_text() or ""
+        if pos is not None and hasattr(file_obj, "seek"):
+            file_obj.seek(pos)
+    except Exception:
+        return meta
+
+    patterns = {
+        "programme": r"(?:programme|program)\s*[:\-]\s*([^\n,|]+)",
+        "semester": r"(?:semester|sem)\s*[:\-]?\s*(\d{1,2})\b",
+        "division": r"(?:division|div)\s*[:\-]?\s*([A-Za-z0-9]{1,4})\b",
+        "subject": r"(?:subject|sub(?:ject)?\s*code)\s*[:\-]\s*([^\n,|]+)",
+        "import_name": r"(?:examination|exam(?:\s*name)?|test|assessment)\s*[:\-]\s*([^\n,|]+)",
+    }
+    for key, pat in patterns.items():
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            meta[key] = m.group(1).strip()
+    return meta
+
+
 def extract_raw_rows_from_pdf(file_obj: BinaryIO) -> tuple[list[dict[str, str]], list[str]]:
     """
     Extracts candidate mark rows from a PDF using pdfplumber tables first,

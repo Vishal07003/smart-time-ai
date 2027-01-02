@@ -24,6 +24,7 @@ from academics.models import (
 from accounts.models import StudentProfile
 
 from .marks_pdf_service import (
+    extract_metadata_from_pdf,
     extract_raw_rows_from_pdf,
     match_and_validate_rows,
     validate_pdf_upload,
@@ -125,70 +126,83 @@ class StaffMarksPDFImportView(StaffRequiredMixin, View):
         return self._handle_extract(request)
 
     def _handle_extract(self, request):
-        program_id = (request.POST.get("program") or "").strip()
-        semester_id = (request.POST.get("semester") or "").strip()
-        division_id = (request.POST.get("division") or "").strip()
-        subject_id = (request.POST.get("subject") or "").strip()
-        import_name = (request.POST.get("import_name") or "").strip()[:120]
-
-        if not (program_id and semester_id and division_id):
-            messages.error(
-                request,
-                "Programme, Semester, and Division are required.",
-            )
+        uploaded_file = request.FILES.get("pdf_file")
+        err = validate_pdf_upload(uploaded_file)
+        if err:
+            messages.error(request, err)
             return redirect("staff:marks_import_pdf")
 
-        program = get_object_or_404(Program, id=program_id)
-        semester = get_object_or_404(Semester, id=semester_id, program=program)
-        division = get_object_or_404(
-            Division.objects.select_related("semester", "semester__program"),
-            id=division_id,
-            semester=semester,
-        )
-        subject = get_object_or_404(Subject, id=subject_id, program=program) if subject_id else None
+        extracted_meta = extract_metadata_from_pdf(uploaded_file)
+        raw_rows, warnings = extract_raw_rows_from_pdf(uploaded_file)
 
-        if not import_name:
-            subj_part = f" - {subject.code}" if subject else ""
-            import_name = f"{program.code} Sem {semester.number} Div {division.name}{subj_part}"
+        # Conservative metadata autofill — leave blank when missing or ambiguous
+        program = None
+        if extracted_meta.get("programme"):
+            raw_prog = extracted_meta["programme"].strip()
+            p_code = list(Program.objects.filter(code__iexact=raw_prog))
+            p_name = list(Program.objects.filter(name__iexact=raw_prog)) if not p_code else []
+            p_cands = p_code or p_name
+            if len(p_cands) == 1:
+                program = p_cands[0]
+            elif len(p_cands) > 1:
+                warnings.append(f"Extracted programme '{raw_prog}' is ambiguous. Please select manually.")
+
+        semester = None
+        if program and extracted_meta.get("semester"):
+            try:
+                sem_num = int(extracted_meta["semester"].strip())
+                s_cands = list(Semester.objects.filter(program=program, number=sem_num))
+                if len(s_cands) == 1:
+                    semester = s_cands[0]
+                elif len(s_cands) > 1:
+                    warnings.append(f"Extracted semester '{sem_num}' is ambiguous. Please select manually.")
+            except ValueError:
+                pass
+
+        division = None
+        if semester and extracted_meta.get("division"):
+            raw_div = extracted_meta["division"].strip()
+            d_cands = list(Division.objects.filter(semester=semester, name__iexact=raw_div))
+            if len(d_cands) == 1:
+                division = d_cands[0]
+            elif len(d_cands) > 1:
+                warnings.append(f"Extracted division '{raw_div}' is ambiguous. Please select manually.")
+
+        subject = None
+        if program and extracted_meta.get("subject"):
+            raw_subj = extracted_meta["subject"].strip()
+            subj_qs = Subject.objects.filter(program=program)
+            exact_code = list(subj_qs.filter(code__iexact=raw_subj))
+            exact_name = list(subj_qs.filter(name__iexact=raw_subj)) if not exact_code else []
+            s_cands = exact_code or exact_name
+            if len(s_cands) == 1:
+                subject = s_cands[0]
+            elif len(s_cands) > 1:
+                warnings.append(f"Extracted subject '{raw_subj}' is ambiguous. Please select manually.")
+
+        import_name = (extracted_meta.get("import_name") or "").strip()[:120]
 
         exam_schedule = (
             ExamSchedule.objects.select_related("examination", "examination__semester", "subject")
             .filter(examination__semester=semester, subject=subject)
             .order_by("-exam_date")
             .first()
-            if subject
+            if (semester and subject)
             else None
         )
 
-        uploaded_file = request.FILES.get("pdf_file")
-        err = validate_pdf_upload(uploaded_file)
-        if err:
-            messages.error(request, err)
-            ctx = self._base_context(
-                selected_program=program,
-                selected_semester=semester,
-                selected_division=division,
-                selected_subject=subject,
-                selected_schedule=exam_schedule,
-                import_name=import_name,
-            )
-            return render(request, self.template_name, ctx)
-
-        raw_rows, warnings = extract_raw_rows_from_pdf(uploaded_file)
-        if subject and not exam_schedule:
-            warnings.append(
-                f"No existing exam schedule found for {program.code} Semester {semester.number} — {subject.code}. "
-                "You can select another subject in the preview below before confirming."
-            )
-        preview_rows = match_and_validate_rows(raw_rows, exam_schedule, division=division) if raw_rows else []
+        preview_rows = (
+            match_and_validate_rows(raw_rows, exam_schedule, division=division)
+            if raw_rows
+            else []
+        )
 
         preview_payload = {
-            "program_id": str(program.id),
-            "semester_id": str(semester.id),
-            "division_id": str(division.id),
+            "program_id": str(program.id) if program else "",
+            "semester_id": str(semester.id) if semester else "",
+            "division_id": str(division.id) if division else "",
             "subject_id": str(subject.id) if subject else "",
             "exam_schedule_id": str(exam_schedule.id) if exam_schedule else "",
-            "division_label": f"{program.code} Sem {semester.number} • Div {division.name}",
             "import_name": import_name,
             "source_filename": uploaded_file.name,
             "max_marks": str(exam_schedule.max_marks) if exam_schedule else "",
