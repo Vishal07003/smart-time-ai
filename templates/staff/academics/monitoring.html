@@ -72,18 +72,36 @@
         </div>
     </div>
 
-    <div class="bg-white rounded-2xl border border-slate-200/70 p-4 shadow-xs">
-        <div class="flex items-center justify-between mb-2">
-            <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600">Result Distribution</h3>
-            <span id="monitoringTotalLabel" class="text-[11px] text-slate-400"></span>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs flex flex-col items-center justify-center">
+            <div class="w-full flex items-center justify-between mb-3">
+                <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600">Result Distribution</h3>
+                <span id="monitoringTotalLabel" class="text-[11px] text-slate-400"></span>
+            </div>
+            <div class="relative w-44 h-44 flex items-center justify-center">
+                <canvas id="monitoringDoughnut"></canvas>
+                <div id="monitoringCenterStat" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span id="monitoringPassPct" class="text-2xl font-bold text-slate-900">0%</span>
+                    <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Pass Rate</span>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-center gap-4 mt-4 text-[11px] text-slate-600">
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Passed ({{ pass_count }})</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Failed ({{ fail_count }})</span>
+                <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>Absent ({{ absent_count }})</span>
+            </div>
         </div>
-        <div id="monitoringDistBar" class="w-full h-3 rounded-full bg-slate-100 overflow-hidden flex"></div>
-        <div class="flex flex-wrap items-center gap-4 mt-2.5 text-[11px] text-slate-600">
-            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Passed ({{ pass_count }})</span>
-            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>Failed ({{ fail_count }})</span>
-            <span class="inline-flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>Absent ({{ absent_count }})</span>
+        <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200/70 p-5 shadow-xs flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-xs font-bold uppercase tracking-wide text-slate-600">Evaluation Breakdown</h3>
+                <span class="text-[11px] text-slate-400">Filtered records</span>
+            </div>
+            <div class="flex-1 min-h-[200px] relative">
+                <canvas id="monitoringBarChart"></canvas>
+            </div>
         </div>
     </div>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
     <script>
     (function() {
         var pass = Number('{{ pass_count|default:0 }}') || 0;
@@ -91,17 +109,58 @@
         var absent = Number('{{ absent_count|default:0 }}') || 0;
         var total = pass + fail + absent;
         var label = document.getElementById('monitoringTotalLabel');
-        var bar = document.getElementById('monitoringDistBar');
-        if (!bar) return;
-        if (label) label.textContent = total + ' evaluated record' + (total === 1 ? '' : 's');
-        if (total <= 0) return;
-        var pPct = (pass / total) * 100;
-        var fPct = (fail / total) * 100;
-        var aPct = (absent / total) * 100;
-        bar.innerHTML =
-            '<div style="width:' + pPct + '%" class="h-full bg-emerald-500" title="Passed: ' + pPct.toFixed(1) + '%"></div>' +
-            '<div style="width:' + fPct + '%" class="h-full bg-rose-500" title="Failed: ' + fPct.toFixed(1) + '%"></div>' +
-            '<div style="width:' + aPct + '%" class="h-full bg-amber-400" title="Absent: ' + aPct.toFixed(1) + '%"></div>';
+        var pctEl = document.getElementById('monitoringPassPct');
+        if (label) label.textContent = total + ' record' + (total === 1 ? '' : 's');
+        if (pctEl) pctEl.textContent = total > 0 ? ((pass / total) * 100).toFixed(1) + '%' : '0%';
+        if (typeof Chart === 'undefined') return;
+
+        var doughCtx = document.getElementById('monitoringDoughnut');
+        if (doughCtx) {
+            new Chart(doughCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: ['Passed', 'Failed', 'Absent'],
+                    datasets: [{
+                        data: total > 0 ? [pass, fail, absent] : [1],
+                        backgroundColor: total > 0 ? ['#10b981', '#f43f5e', '#fbbf24'] : ['#f1f5f9'],
+                        borderWidth: 0,
+                        hoverOffset: 4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    cutout: '72%',
+                    plugins: { legend: { display: false }, tooltip: { enabled: total > 0 } }
+                }
+            });
+        }
+
+        var barCtx = document.getElementById('monitoringBarChart');
+        if (barCtx) {
+            new Chart(barCtx, {
+                type: 'bar',
+                data: {
+                    labels: ['Passed', 'Failed', 'Absent'],
+                    datasets: [{
+                        label: 'Students',
+                        data: [pass, fail, absent],
+                        backgroundColor: ['#10b981', '#f43f5e', '#fbbf24'],
+                        borderRadius: 8,
+                        maxBarThickness: 48
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } },
+                        x: { grid: { display: false } }
+                    }
+                }
+            });
+        }
     })();
     </script>
 
