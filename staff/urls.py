@@ -1,4 +1,8 @@
 from django.urls import path
+from .attendance_views import (
+    StaffAttendanceDashboardView,
+    StaffAttendanceDetailView,
+)
 from .views import (
     AcademicDivisionCreateView,
     AcademicDivisionEditView,
@@ -197,6 +201,8 @@ urlpatterns = [
     path("rescheduling/", ReschedulingManageView.as_view(), name="rescheduling"),
     path("academic/monitoring/", AcademicMonitoringView.as_view(), name="academic_monitoring"),
     path("academic/marks/", StaffMarksManageView.as_view(), name="marks_manage"),
+    path("attendance/", StaffAttendanceDashboardView.as_view(), name="attendance_dashboard"),
+    path("attendance/<uuid:id>/", StaffAttendanceDetailView.as_view(), name="attendance_detail"),
     path("ai/analyze/", StaffAIAnalyzeView.as_view(), name="staff_ai_analyze"),
     path("settings/profile/", StaffProfileView.as_view(), name="profile"),
     path("notifications/", StaffNotificationListView.as_view(), name="notifications"),

@@ -13,7 +13,7 @@ from accounts.permissions import IsTeacherRole
 from .models import AttendanceRecord, AttendanceSession, Notification, TimetableSlot
 from .services.fcm_service import FCMService
 
-
+ 
 class TeacherSlotStudentsView(APIView):
     """
     GET /api/v1/teacher/attendance/slots/<uuid:slot_id>/students/?date=YYYY-MM-DD
