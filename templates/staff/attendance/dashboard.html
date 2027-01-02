@@ -8,9 +8,6 @@
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
             <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Attendance Management</h1>
-            <p class="text-sm text-slate-500 mt-0.5">
-                Read-only oversight of teacher-submitted period-wise attendance across all programs and divisions.
-            </p>
         </div>
         {% if selected_date %}
         <a href="{% url 'staff:attendance_dashboard' %}?month={{ current_month }}{% if filter_teacher %}&teacher={{ filter_teacher }}{% endif %}{% if filter_program %}&program={{ filter_program }}{% endif %}{% if filter_division %}&division={{ filter_division }}{% endif %}{% if filter_subject %}&subject={{ filter_subject }}{% endif %}"
@@ -149,9 +146,6 @@
                 </div>
                 {% endfor %}
             </div>
-            <p class="text-[11px] text-slate-400 mt-3">
-                Green dates indicate submitted attendance sessions. Select a date to filter records.
-            </p>
         </div>
 
         <!-- Class/Division-wise Summary -->
