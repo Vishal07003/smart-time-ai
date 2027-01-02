@@ -33,7 +33,6 @@ from .mixins import StaffRequiredMixin
 
 SESSION_KEY = "staff_marks_pdf_preview"
 
-
 class StaffMarksPDFImportView(StaffRequiredMixin, View):
     """
     GET  /staff/academic/marks/import-pdf/ -> Upload form + recent PDF import history.
